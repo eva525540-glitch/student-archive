@@ -45,6 +45,28 @@
   };
   const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, '');
 
+  /**
+   * 시트의 범위(!ref)를 실제 값이 있는 칸까지로 줄인다.
+   * 서식만 100만 행까지 걸린 양식은 그대로 읽으면 빈 행을 수백만 개 만들어 브라우저가 멈춘다.
+   */
+  function trimRange(ws, XLSX) {
+    if (!ws || !ws['!ref']) return;
+    let maxR = -1, maxC = -1, minR = Infinity, minC = Infinity;
+    for (const key in ws) {
+      if (key.charCodeAt(0) === 33) continue; // '!ref' 같은 메타 항목
+      const c = ws[key];
+      if (c == null || c.v === undefined || c.v === null || String(c.v).trim() === '') continue;
+      const a = XLSX.utils.decode_cell(key);
+      if (a.r > maxR) maxR = a.r;
+      if (a.c > maxC) maxC = a.c;
+      if (a.r < minR) minR = a.r;
+      if (a.c < minC) minC = a.c;
+    }
+    if (maxR < 0) { ws['!ref'] = 'A1:A1'; return -1; }
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } });
+    return maxR;
+  }
+
   // ---- 부서마다 다른 양식을 머리글 이름으로 찾아 읽는다 ----
   const H_NUM = (c) => /^(번호|출석번호|no\.?|번)$/i.test(c);
   const H_SID = (c) => c === '학번';
@@ -65,7 +87,7 @@
   /**
    * 부서별 양식 통합문서(XLSX.read 결과)에서 활동 내용을 읽는다.
    * 양식이 달라도 머리글(학년·반·번호·이름·영역·내용)을 이름으로 찾는다. 열 순서·위치는 상관없다.
-   * opts.fileName: 영역 칸이 없을 때 파일 이름에서 영역을 추정하는 데 쓴다.
+   * opts.fileName: 영역 칸이 없을 때 파일 이름에서 영역을 추정하는 데 쓴다. opts.rowLimit: 읽기를 제한한 행 수(닿으면 경고).
    * 반환: { entries:[{num,name,grade,cls,areaRaw,area,inferred,text,sheet,row}], warnings:[string], skipped:[번호 없는 행], notes:[string] }
    */
   function parseActivityWorkbook(wb, XLSX, opts) {
@@ -75,7 +97,10 @@
     const notes = [];
     const skipped = []; // 번호가 없어 학생에 연결하지 못한 행
     for (const sheetName of wb.SheetNames) {
-      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '', raw: true });
+      const ws = wb.Sheets[sheetName];
+      const lastRow = trimRange(ws, XLSX);
+      if (opts && opts.rowLimit && lastRow + 1 >= opts.rowLimit) warnings.push(`'${sheetName}' 시트: ${opts.rowLimit}행까지만 읽었습니다. 그 아래 내용은 읽지 못했을 수 있습니다`);
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
       // 머리글 행: 번호(또는 학번)와 이름 머리글이 함께 있는 첫 행
       let h = -1;
       for (let i = 0; i < Math.min(aoa.length, 40); i++) {

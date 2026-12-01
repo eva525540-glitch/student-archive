@@ -167,14 +167,33 @@
   }
 
   // ---------- 파일 읽기 ----------
-  async function addFiles(files) {
+  const ROW_LIMIT = 5000; // 학급 단위 부서 자료는 이보다 훨씬 짧다. 닿으면 경고한다.
+  const tick = () => new Promise((r) => setTimeout(r, 0)); // 화면이 얼지 않도록 한 파일마다 숨 돌리기
+  let queue = Promise.resolve();
+  /** 여러 번 연달아 놓아도 순서대로 모두 처리한다 */
+  function addFiles(files) {
+    files = [...files].filter(Boolean);
+    if (!files.length) return queue;
+    queue = queue.then(() => loadFiles(files)).catch((e) => toast('파일을 읽는 중 문제가 생겼습니다: ' + e.message, true));
+    return queue;
+  }
+
+  async function loadFiles(files) {
     state.exportNotes = [];
-    for (const f of files) {
-      state.fileIssues = state.fileIssues.filter((i) => i.file !== f.name);
+    toast(`파일 ${files.length}개 불러오는 중…`, false, true);
+    // 모든 파일을 한꺼번에 메모리로 가져온 뒤, 하나씩 해석한다
+    const bufs = await Promise.all(files.map((f) => f.arrayBuffer().catch((e) => e)));
+    let done = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      toast(`읽는 중 ${i + 1}/${files.length} · ${f.name}`, false, true);
+      await tick();
+      state.fileIssues = state.fileIssues.filter((x) => x.file !== f.name);
       if (!/\.(xlsx|xls|csv)$/i.test(f.name)) { state.fileIssues.push({ level: 'err', file: f.name, msg: `'${f.name}'은(는) 엑셀 파일이 아니라 읽지 않았습니다.` }); continue; }
       try {
-        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-        const parsed = parseActivityWorkbook(wb, XLSX, { fileName: f.name });
+        if (bufs[i] instanceof Error) throw bufs[i];
+        const wb = XLSX.read(bufs[i], { type: 'array', sheetRows: ROW_LIMIT + 1, cellStyles: false, cellHTML: false, cellFormula: false });
+        const parsed = parseActivityWorkbook(wb, XLSX, { fileName: f.name, rowLimit: ROW_LIMIT });
         const old = state.sources.find((s) => s.fileName === f.name);
         if (old) removeSource(old.id, true);
         const src = { id: ++state.seq, fileName: f.name, label: f.name.replace(/\.[^.]+$/, '') };
@@ -187,6 +206,7 @@
         for (const w of parsed.warnings) state.fileIssues.push({ level: 'err', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
         for (const w of parsed.notes) state.fileIssues.push({ level: 'warn', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
         if (!parsed.entries.length && !parsed.skipped.length) state.fileIssues.push({ level: 'warn', file: f.name, srcId: src.id, msg: `${f.name}: 내용이 적힌 행이 없습니다. (빈 양식이거나 내용 칸이 비어 있음)` });
+        done++;
       } catch (err) {
         state.fileIssues.push({ level: 'err', file: f.name, msg: `${f.name}: 읽지 못했습니다 (${err.message})` });
       }
@@ -196,7 +216,7 @@
     if (state.filesOpen == null) state.filesOpen = state.sources.length <= 5;
     render();
     const bad = state.fileIssues.filter((i) => i.level === 'err').length;
-    toast(`파일 ${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
+    toast(`파일 ${done}/${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
   }
 
   function removeSource(id, silent) {
@@ -476,9 +496,10 @@
   window.addEventListener('dragend', endDrag);
 
   let toastTimer = 0;
-  function toast(msg, err) {
+  function toast(msg, err, sticky) {
     const el = $('toast'); el.textContent = msg; el.className = err ? 'err' : ''; el.style.display = 'block';
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+    clearTimeout(toastTimer);
+    if (!sticky) toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4500);
   }
   $('drop').addEventListener('click', () => $('file').click());
   $('drop').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('file').click(); } });

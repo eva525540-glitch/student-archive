@@ -64,6 +64,19 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(r.notes.some((n) => n.includes('진로')), '추정 분류 안내 문구 생성');
 }
 
+// 2-3) 서식이 100만 행까지 걸린 양식도 멈추지 않고 읽기
+{
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([['학년', '반', '번호', '이름', '기재영역', '내용'], [3, 2, 1, '김하나', '자율', '큰 범위 시트 테스트']]);
+  ws['!ref'] = 'A1:J1048576'; // 빈 서식만 있는 영역이 끝까지 늘어난 상태
+  XLSX.utils.book_append_sheet(wb, ws, '큰시트');
+  const t0 = Date.now();
+  const r = Core.parseActivityWorkbook(wb, XLSX, {});
+  const ms = Date.now() - t0;
+  ok(r.entries.length === 1 && r.entries[0].text === '큰 범위 시트 테스트', '큰 범위 시트에서도 내용을 정확히 읽음');
+  ok(ms < 500, `큰 범위 시트를 빠르게 읽음 (${ms}ms)`);
+}
+
 // 3) 양식에 채워서 내보내기
 (async () => {
   const tpl = fs.readFileSync(path.join(root, '생기부 입력용(바이트 계산).xlsx'));
