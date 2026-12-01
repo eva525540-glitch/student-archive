@@ -134,7 +134,6 @@
   .acell { text-align:left; border:1.5px solid var(--line); border-radius:10px; padding:4px 10px; background:#fff; width:100%; font-size:13px; }
   .acell:hover { border-color:var(--pink-d); background:var(--pink-bg); }
   .acell.none { color:#8a949e; background:transparent; border-style:dashed; }
-  .acell.over { border-color:var(--bad); background:var(--bad-bg); color:var(--bad-d); }
   .acell b { font-family:var(--round); font-variant-numeric:tabular-nums; }
   .orow details { font-size:12px; color:var(--sub); margin:2px 0 4px; }
   .orow details summary { cursor:pointer; }
@@ -188,7 +187,6 @@
   .ta-wrap textarea::selection { background:rgba(111,122,133,.35); color:transparent; }
   /* 글자 폭이 달라지면 입력칸과 어긋나므로 굵게·여백은 쓰지 않고 색·배경·밑줄로만 강조한다 */
   .ta-back mark { color:#8f1111; background:#f4a09a; border-radius:3px; text-decoration:underline wavy var(--bad); text-decoration-thickness:2px; text-underline-offset:4px; box-shadow:0 0 0 3px #f4a09a; }
-  .ta-back mark.over { color:#fff; background:var(--bad); box-shadow:0 0 0 2px var(--bad); text-decoration:none; }
   .card.flag { border-color:var(--bad); background:#fff8f7; box-shadow:inset 5px 0 0 var(--bad); }
   .tag.bad { background:var(--bad); color:#fff; font-weight:700; }
   .who span.bad { color:var(--bad); font-weight:700; }
@@ -206,14 +204,10 @@
   .sum .big { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
   .sum .big small { font-size:13px; font-weight:400; color:var(--sub); }
   .meter { height:10px; background:#e3e8ed; border-radius:99px; overflow:hidden; margin:7px 0; box-shadow:inset 0 1px 2px rgba(112,128,144,.25); }
-  .meter i { display:block; height:100%; background:linear-gradient(#c3d3c9,#a4bcaf); border-radius:99px; }
-  .meter i.warn { background:linear-gradient(#fff9a8,var(--yel)); }
-  .meter i.bad { background:linear-gradient(#ef8a85,var(--bad)); }
+  .meter i { display:block; height:100%; background:linear-gradient(#aeb7c0,#8d98a3); border-radius:99px; }
   .sum .st { font-size:13px; color:var(--sub); }
-  .sum .st.bad { color:var(--bad); font-weight:700; }
   .sum .badges { margin-top:6px; }
   .sum button { margin-top:8px; font-size:12px; padding:2px 12px; }
-  .sum.over { background:var(--bad-bg); border-radius:0 16px 16px 0; }
 
   footer { position:fixed; left:0; right:0; bottom:0; background:rgba(255,255,255,.94); backdrop-filter:blur(4px); border-top:1.5px solid var(--line); padding:12px 28px; display:flex; gap:14px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
   footer .msg { margin-right:auto; color:var(--sub); font-size:13px; }

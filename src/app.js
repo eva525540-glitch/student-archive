@@ -121,7 +121,6 @@
         const limit = state.limits[a.key];
         info[n].areas[a.key] = { count: real.length, used: real.filter((e) => e.on).length, bytes, limit, over: bytes > limit };
         const add = (level, kind, msg, details) => info[n].issues.push({ level, kind, area: a.key, msg: `${a.key}: ${msg}`, details });
-        if (bytes > limit) add('err', 'over', `${bytes - limit}바이트 초과`);
         if (text && !rosterSet[a.key].has(n)) add('err', 'noRow', `양식에 ${n}번 행이 없어 이 칸은 내보내지 않음`);
         if (suspectChars(text).length) add('err', 'sus', `나이스에서 깨질 수 있는 문자 ${suspectChars(text).join(' ')} → 고쳐 주세요`);
         const off = real.filter((e) => !e.on).length;
@@ -426,7 +425,7 @@
     } else {
       parts.push(h('label', {}, '기준 바이트',
         h('input', { type: 'number', min: 100, step: 50, value: state.limits[state.tab], onchange: (ev) => { state.limits[state.tab] = Math.max(1, +ev.target.value || 1500); render(); } })));
-      parts.push(h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:#fbd5d2;border-bottom:3px double #C62828' }), '깨질 수 있는 문자'), h('span', {}, h('i', { style: 'background:#C62828' }), '기준 바이트 초과')));
+      parts.push(h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:#fbd5d2;border-bottom:3px double #C62828' }), '깨질 수 있는 문자')));
       parts.push(h('span', {}, '⠿ 를 끌어 순서를 바꾸고, 체크를 풀면 합치기에서 빠집니다. 글은 바로 고칠 수 있습니다.'));
     }
     $('bar').replaceChildren(...parts);
@@ -453,7 +452,7 @@
       const cells = AREAS.map((a) => {
         const x = s.areas[a.key];
         if (!x.count) return h('button', { class: 'acell none', onclick: () => goto(a.key, n) }, '활동 없음');
-        return h('button', { class: 'acell' + (x.over ? ' over' : ''), onclick: () => goto(a.key, n) }, h('b', {}, `${x.used}건`), ` · ${x.bytes.toLocaleString()} / ${x.limit.toLocaleString()}B`);
+        return h('button', { class: 'acell', onclick: () => goto(a.key, n) }, h('b', {}, `${x.used}건`), ` · ${x.bytes.toLocaleString()} / ${x.limit.toLocaleString()}B`);
       });
       const issueEls = s.issues.length
         ? s.issues.map((i) => i.details
@@ -479,11 +478,10 @@
       const text = textOf(list); const bytes = neisBytes(text); const rest = limit - bytes;
       const sus = suspectChars(text);
       const pct = Math.min(100, (bytes / limit) * 100);
-      sum.classList.toggle('over', rest < 0);
       sum.replaceChildren(...[
         h('div', { class: 'big' }, `${bytes.toLocaleString()}`, h('small', {}, ` / ${limit.toLocaleString()}`)),
-        h('div', { class: 'meter' }, h('i', { class: rest < 0 ? 'bad' : rest < limit * 0.05 ? 'warn' : '', style: `width:${pct}%` })),
-        h('div', { class: 'st' + (rest < 0 ? ' bad' : '') }, text ? (rest < 0 ? `${-rest}바이트 초과 (한글 약 ${Math.ceil(-rest / 3)}자 줄이기)` : `${rest}바이트 남음 (한글 약 ${Math.floor(rest / 3)}자)`) : '내용 없음'),
+        h('div', { class: 'meter' }, h('i', { style: `width:${pct}%` })),
+        h('div', { class: 'st' }, text ? (rest < 0 ? `기준보다 ${-rest}바이트 많음 (한글 약 ${Math.ceil(-rest / 3)}자)` : `${rest}바이트 남음 (한글 약 ${Math.floor(rest / 3)}자)`) : '내용 없음'),
         sus.length ? h('div', { class: 'badges' }, h('span', { class: 'badge err' }, `⚠ 깨질 수 있는 문자 ${sus.join(' ')} → 빨간 글자를 고쳐 주세요`)) : null,
         text ? h('button', { onclick: async (ev) => { await navigator.clipboard.writeText(text).catch(() => {}); ev.target.textContent = '복사됨 ✓'; setTimeout(() => (ev.target.textContent = '내용 복사'), 1200); } }, '내용 복사') : null].filter(Boolean));
       renderFooter();
@@ -504,16 +502,6 @@
   }
 
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  /** 이 카드 글이 합쳐진 글에서 시작하는 바이트 위치(앞에 오는 포함된 글 + 줄바꿈 2바이트씩) */
-  function startBytesOf(e, list) {
-    let b = 0;
-    for (const x of list) {
-      if (x === e) break;
-      if (x.on && x.text.trim()) b += neisBytes(x.text.trim()) + 2;
-    }
-    return b;
-  }
-
   function card(e, refresh, ctx) {
     const ta = h('textarea', { rows: 2, spellcheck: 'false' });
     ta.value = e.text;
@@ -524,9 +512,9 @@
     // 문제 글자를 빨간색으로: 깨질 수 있는 문자(진한 빨강 밑줄), 기준 바이트를 넘는 구간(더 진한 빨강)
     const paint = () => {
       by.textContent = `${neisBytes(e.text)}바이트`;
-      const segs = e.on ? markSegments(e.text, startBytesOf(e, ctx.list), ctx.limit) : [{ t: e.text, sus: false, over: false }];
-      back.innerHTML = segs.map((g) => (g.sus || g.over ? `<mark class="${g.over ? 'over' : 'sus'}">${esc(g.t)}</mark>` : esc(g.t))).join('') + '​';
-      const bad = segs.some((g) => g.sus || g.over);
+      const segs = e.on ? markSegments(e.text, 0, 0) : [{ t: e.text, sus: false, over: false }];
+      back.innerHTML = segs.map((g) => (g.sus ? `<mark class="sus">${esc(g.t)}</mark>` : esc(g.t))).join('') + '​';
+      const bad = segs.some((g) => g.sus);
       el.classList.toggle('flag', bad || !!nameTag);
     };
     ta.addEventListener('input', () => { e.text = ta.value; autosize(); refresh(); });
@@ -580,7 +568,7 @@
       for (const n of a.nums) for (const i of a.info[n].issues) if (i.level === 'err') lines.push(`${n}번 ${a.info[n].name || ''} - ${i.msg}`);
       for (const g of a.unattached) lines.push(`연결 못한 행 - ${g.detail}`);
       state.fileIssues.filter((i) => i.level === 'err').forEach((i) => lines.push(i.msg));
-      if (!confirm(`고쳐야 하는 곳(내용이 빠지거나, 기준을 넘거나, 깨질 문자)이 ${a.err}건 있습니다.\n\n${lines.slice(0, 8).join('\n')}${lines.length > 8 ? `\n… 외 ${lines.length - 8}건` : ''}\n\n그래도 내보낼까요? (취소하면 '학생별' 탭에서 확인할 수 있습니다)`)) { state.tab = OVERVIEW; state.onlyIssues = true; render(); return; }
+      if (!confirm(`고쳐야 하는 곳(내용이 빠지거나, 이름이 다르거나, 깨질 문자)이 ${a.err}건 있습니다.\n\n${lines.slice(0, 8).join('\n')}${lines.length > 8 ? `\n… 외 ${lines.length - 8}건` : ''}\n\n그래도 내보낼까요? (취소하면 '학생별' 탭에서 확인할 수 있습니다)`)) { state.tab = OVERVIEW; state.onlyIssues = true; render(); return; }
     }
     const data = { areas: {}, names: {}, status: {} };
     for (const num of a.nums) { const n = nameOf(num); if (n) data.names[num] = n; }
