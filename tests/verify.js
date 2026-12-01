@@ -51,7 +51,7 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   add('메모', [['아무 표', '아닌 시트'], ['가', '나']]);
   const r = Core.parseActivityWorkbook(XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' }), XLSX, { fileName: '진로부_자료.xlsx' });
   const by = (sheet) => r.entries.filter((e) => e.sheet === sheet);
-  ok(by('진로활동').length === 2 && by('진로활동')[0].area === '진로' && by('진로활동')[0].inferred === true, "영역 칸이 없으면 내용 머리글('진로활동 특기사항')로 추정");
+  ok(by('진로활동').length === 2 && by('진로활동')[0].area === null && by('진로활동')[0].suggest === '진로', "영역 칸이 없으면 자동 분류하지 않고(area=null) 내용 머리글('진로활동 특기사항')을 참고 제안으로만 돌려줌");
   ok(!by('진로활동').some((e) => e.text === '메모'), "'비고' 같은 다른 열은 내용으로 읽지 않음");
   const m = by('섞인순서');
   ok(m.length === 2 && m[0].num === 5 && m[0].grade === 3 && m[0].cls === 2 && m[0].area === '자율' && m[0].text === '학급 봉사를 함.', '열 순서가 달라도 학년·반·번호·내용을 정확히 읽음');
@@ -61,7 +61,6 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(r.skipped.some((g) => g.name === '학번없음'), '학번도 번호도 없는 행은 skipped에 남음');
   ok(r.warnings.some((w) => w.includes('내용 열이 여러 개')), '내용 열이 둘이면 읽지 않은 열을 경고');
   ok(r.warnings.some((w) => w.includes("'메모'")), '머리글 없는 시트는 경고');
-  ok(r.notes.some((n) => n.includes('진로')), '추정 분류 안내 문구 생성');
 }
 
 // 2-3) 서식이 100만 행까지 걸린 양식도 멈추지 않고 읽기
@@ -94,7 +93,7 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(a.length === 2 && a[0].num === 1 && a[0].area === '진로' && a[1].area === '자율' && a[0].text.startsWith('수학 주제탐구'), '양식2 수학프로젝트: 머리글 2행·학번 열이 있어도 정확히 읽음');
   ok(b.length === 2 && b[0].text === '과학 지식 공유 영상을 제작함.', '양식2 지식공유: 머리글이 빈 내용 열(H)을 찾아 읽음');
   ok(b.every((e) => e.num !== e.row), '연번(A열)을 내용으로 착각하지 않음');
-  ok(b[0].area === '진로' && b[1].area === null && b[1].areaRaw === '', '영역 칸이 비어 있으면 제목으로 추정하지 않고 미지정으로 남김');
+  ok(b[0].area === '진로' && b[1].area === null && b[1].areaRaw === '', '영역 칸이 비어 있으면 미지정으로 남김(자동 분류 없음)');
 
   // 양식3: 표 2개짜리 시트 / 제목에 영역이 있는 시트 / 영역 단서가 없는 시트
   const w3 = XLSX.readFile(path.join(root, '부서별양식3.xlsx'));
@@ -105,12 +104,12 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   set(w3, t3, { A2: 3, B2: 2, C2: 4, D2: '최넷', E2: '영역을 알 수 없는 문구.' });
   const r3 = Core.parseActivityWorkbook(reread(w3), XLSX, { fileName: '부서별양식3.xlsx' });
   const c = r3.entries.filter((e) => e.sheet === t1);
-  ok(c.length === 2 && c[0].area === '진로' && c[1].num === 2 && c[1].row === 7, '양식3 공유학교: 표가 2개여도 둘 다 읽고, 머리글 반복 줄을 데이터로 읽지 않음');
+  ok(c.length === 2 && c[0].area === null && c[0].suggest === '진로' && c[1].num === 2 && c[1].row === 7, '양식3 공유학교: 표가 2개여도 둘 다 읽고, 머리글 반복 줄을 데이터로 읽지 않음');
   ok(r3.skipped.length === 0, "반복된 머리글이 '번호 없음' 오류로 잡히지 않음");
   const d = r3.entries.filter((e) => e.sheet === t2);
-  ok(d.length === 1 && d[0].num === 3 && d[0].area === '진로' && d[0].inferred, "양식3 '1': 제목·머리글('진로특기')에서 진로로 분류");
+  ok(d.length === 1 && d[0].num === 3 && d[0].area === null && d[0].suggest === '진로', "양식3 '1': 제목·머리글에서 '진로'를 참고 제안만 하고 자동 분류는 하지 않음");
   const e3 = r3.entries.filter((e) => e.sheet === t3);
-  ok(e3.length === 1 && e3[0].num === 4 && e3[0].area === null && e3[0].areaRaw === '', "양식3 '2': 영역을 알 수 없으면 미지정으로 남김(사라지지 않음)");
+  ok(e3.length === 1 && e3[0].num === 4 && e3[0].area === null && e3[0].suggest === '' && e3[0].areaRaw === '', "양식3 '2': 영역을 알 수 없으면 미지정으로 남김(사라지지 않음)");
 }
 
 // 3) 양식에 채워서 내보내기

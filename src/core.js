@@ -90,6 +90,8 @@
     return null;
   }
 
+  const shortText = (v) => { const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return t.length > 18 ? t.slice(0, 18) + '…' : t; };
+
   /** 문구 안에 영역 이름이 하나만 나오면 그 영역, 아니면 '' (자율·진로가 함께 나오면 모호하므로 추정하지 않음) */
   function singleArea(text) {
     const hit = AREAS.filter((a) => a.match.test(String(text).replace(/\s+/g, ''))).map((a) => a.key);
@@ -101,7 +103,8 @@
    * 양식이 달라도 머리글(학년·반·번호·이름·영역·내용)을 이름으로 찾는다. 열 순서·위치는 상관없다.
    * 한 시트에 머리글이 여러 번 나와도(표가 여러 개) 표마다 따로 읽는다.
    * opts.fileName: 영역을 추정하는 데 쓴다. opts.rowLimit: 읽기를 제한한 행 수(닿으면 경고).
-   * 반환: { entries:[{num,name,grade,cls,areaRaw,area,inferred,text,sheet,row}], warnings:[string], skipped:[번호 없는 행], notes:[string] }
+   * 반환: { entries:[{num,name,grade,cls,areaRaw,area,suggest,suggestWhy,text,sheet,row}], warnings:[string], skipped:[번호 없는 행], notes:[] }
+   * area는 기재영역 칸의 값만으로 정한다(없으면 null). suggest는 머리글·제목 등에서 찾은 참고용 제안일 뿐 적용하지 않는다.
    */
   function parseActivityWorkbook(wb, XLSX, opts) {
     const fileName = (opts && opts.fileName) || '';
@@ -125,7 +128,6 @@
       // 첫 머리글 위의 제목 줄에서 영역을 알 수 있으면 사용(자율·진로가 함께 나오면 쓰지 않음)
       const titleArea = singleArea(aoa.slice(0, headers[0]).map((r) => r.join(' ')).join(' '));
 
-      let inferredN = 0, inferredArea = '';
       headers.forEach((h, hi) => {
         const end = hi + 1 < headers.length ? headers[hi + 1] : aoa.length;
         const head = aoa[h].map(clean);
@@ -164,21 +166,23 @@
           }
           const name = cName >= 0 ? cell(row, cName).trim() : '';
           const areaRaw = cArea >= 0 ? cell(row, cArea).trim() : '';
-          let area = normalizeArea(areaRaw);
-          let inferred = false;
+          // 영역은 기재영역 칸에 적힌 값만 믿는다. 칸이 비었거나 없으면 area는 null로 두고,
+          // 참고용 제안(suggest)만 함께 돌려준다. 어디에 넣을지는 사용자가 정한다.
+          const area = normalizeArea(areaRaw);
+          let suggest = '', suggestWhy = '';
           if (!area && !areaRaw) {
-            // 영역 칸이 비었거나 없을 때의 추정: 내용 열 머리글 → (영역 열이 아예 없을 때만) 제목 → 시트 이름 → 파일 이름
-            const guess = headerArea || (cArea < 0 ? titleArea || singleArea(sheetName) || singleArea(fileName) : '');
-            if (guess) { area = guess; inferred = true; inferredN++; inferredArea = guess; }
+            if (headerArea) { suggest = headerArea; suggestWhy = `내용 열 머리글 '${shortText(aoa[h][cText])}'`; }
+            else if (titleArea) { suggest = titleArea; suggestWhy = '시트 제목'; }
+            else if (singleArea(sheetName)) { suggest = singleArea(sheetName); suggestWhy = '시트 이름'; }
+            else if (singleArea(fileName)) { suggest = singleArea(fileName); suggestWhy = '파일 이름'; }
           }
           if (n == null) {
             skipped.push({ sheet: sheetName, row: r + 1, name, grade, cls, areaRaw, area, text });
             continue;
           }
-          entries.push({ num: n, name, grade, cls, areaRaw, area, inferred, text, sheet: sheetName, row: r + 1 });
+          entries.push({ num: n, name, grade, cls, areaRaw, area, suggest, suggestWhy, text, sheet: sheetName, row: r + 1 });
         }
       });
-      if (inferredN) notes.push(`'${sheetName}' 시트: 영역 칸이 없거나 비어 있어 머리글·제목에서 '${inferredArea}'(으)로 분류함 (${inferredN}건)`);
     }
     return { entries, warnings, skipped, notes };
   }

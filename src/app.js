@@ -144,13 +144,13 @@
       let num = g.num;
       if (num == null && g.name && nameNums[g.name] && nameNums[g.name].size === 1) num = [...nameNums[g.name]][0];
       if (num == null || !info[num]) { unattached.push({ ...g, detail }); continue; }
-      const kind = g.unassigned ? 'unassigned' : g.kind;
-      const msg = g.unassigned ? `영역이 정해지지 않아 내보내지 않음 (파일 표에서 영역을 골라 주세요)`
+      const kind = g.userChoice ? 'userChoice' : g.kind;
+      const msg = g.userChoice ? `'넣지 않기'로 정한 활동은 내보내지 않음`
         : g.kind === 'area' ? `자율·진로가 아닌 활동은 내보내지 않음 (영역: ${g.areaRaw})`
         : `번호 칸이 비어 있어 이름으로 연결했지만 내보내지 않음`;
       const ex = info[num].issues.find((i) => i.kind === kind);
       if (ex) { ex.details.push(detail); ex.count++; ex.msg = `${msg} ${ex.count}건`; }
-      else info[num].issues.push({ level: g.unassigned ? 'err' : 'warn', kind, area: null, msg: `${msg} 1건`, count: 1, details: [detail] });
+      else info[num].issues.push({ level: 'warn', kind, area: null, msg: `${msg} 1건`, count: 1, details: [detail] });
     }
 
     let err = 0, warn = 0, bad = 0, flagged = 0;
@@ -179,12 +179,26 @@
     return queue;
   }
 
+  const AREA_KEYS = AREAS.map((a) => a.key);
+  /** 기재영역 칸에 아무 값도 없는 행: 어디에 넣을지 사용자가 정해야 한다(자동으로 분류하지 않는다) */
+  const lacksArea = (e) => !e.area && !e.areaRaw;
+  const sampleOf = (e) => `${e.grade ? e.grade + '학년 ' : ''}${e.cls ? e.cls + '반 ' : ''}${e.num}번${e.name ? ' ' + e.name : ''}: ${snippet(e.text)}`;
+
+  /** 사용자가 영역을 정한 행을 놓는다: 자율/진로면 활동으로, '넣지 않기'면 무시한 행으로 남긴다 */
+  function placeRow(src, r) {
+    const a = src.assign[r.sheet];
+    const base = { id: r.id, srcId: src.id, num: r.num, name: r.name, ck: r.ck, text: r.text, sheet: r.sheet, row: r.row, suggest: r.suggest || '', suggestWhy: r.suggestWhy || '' };
+    if (AREA_KEYS.includes(a)) state.entries.push({ ...base, area: a, fromAssign: true, on: true });
+    else state.ignored.push({ ...base, kind: 'area', userChoice: true, areaRaw: '넣지 않기로 함' });
+  }
+  const assignedRows = (src) => [...state.ignored.filter((g) => g.srcId === src.id && g.userChoice), ...state.entries.filter((e) => e.srcId === src.id && e.fromAssign)];
+
   async function loadFiles(files) {
     state.exportNotes = [];
     toast(`파일 ${files.length}개 불러오는 중…`, false, true);
-    // 모든 파일을 한꺼번에 메모리로 가져온 뒤, 하나씩 해석한다
+    // 1) 모든 파일을 한꺼번에 메모리로 가져온 뒤, 하나씩 해석한다
     const bufs = await Promise.all(files.map((f) => f.arrayBuffer().catch((e) => e)));
-    let done = 0;
+    const loaded = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       toast(`읽는 중 ${i + 1}/${files.length} · ${f.name}`, false, true);
@@ -195,25 +209,51 @@
         if (bufs[i] instanceof Error) throw bufs[i];
         const wb = XLSX.read(bufs[i], { type: 'array', sheetRows: ROW_LIMIT + 1, cellStyles: false, cellHTML: false, cellFormula: false });
         const parsed = parseActivityWorkbook(wb, XLSX, { fileName: f.name, rowLimit: ROW_LIMIT });
-        const old = state.sources.find((s) => s.fileName === f.name);
-        const keep = old ? old.defaultArea || '' : ''; // 같은 파일을 다시 놓아도 고른 영역은 유지
-        if (old) removeSource(old.id, true);
-        const src = { id: ++state.seq, fileName: f.name, label: f.name.replace(/\.[^.]+$/, ''), defaultArea: keep };
-        state.sources.push(src);
-        for (const e of parsed.entries) {
-          const byDefault = !e.area && !e.areaRaw && keep;
-          const area = e.area || (byDefault ? keep : null);
-          if (area) state.entries.push({ id: ++state.seq, srcId: src.id, num: e.num, name: e.name, ck: classKey(e), area, fromDefault: !!byDefault, text: e.text, on: true, sheet: e.sheet, row: e.row });
-          else state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'area', unassigned: !e.areaRaw, sheet: e.sheet, row: e.row, num: e.num, name: e.name, ck: classKey(e), areaRaw: e.areaRaw, text: e.text });
-        }
-        for (const g of parsed.skipped) state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'noNum', sheet: g.sheet, row: g.row, num: null, name: g.name, ck: classKey(g), areaRaw: g.areaRaw, text: g.text });
-        for (const w of parsed.warnings) state.fileIssues.push({ level: 'err', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
-        for (const w of parsed.notes) state.fileIssues.push({ level: 'warn', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
-        if (!parsed.entries.length && !parsed.skipped.length) state.fileIssues.push({ level: 'warn', file: f.name, srcId: src.id, msg: `${f.name}: 내용이 적힌 행이 없습니다. (빈 양식이거나 내용 칸이 비어 있음)` });
-        done++;
+        loaded.push({ f, parsed, old: state.sources.find((s) => s.fileName === f.name) });
       } catch (err) {
         state.fileIssues.push({ level: 'err', file: f.name, msg: `${f.name}: 읽지 못했습니다 (${err.message})` });
       }
+    }
+
+    // 2) 영역 정보가 없는 행은 넣기 전에 사용자에게 어디로 넣을지 먼저 묻는다
+    const ask = [];
+    for (const L of loaded) {
+      L.keep = L.old ? L.old.assign : {}; // 같은 파일을 다시 놓으면 전에 고른 것을 유지
+      const bySheet = {};
+      for (const e of L.parsed.entries.filter(lacksArea)) (bySheet[e.sheet] = bySheet[e.sheet] || []).push(e);
+      L.groups = Object.entries(bySheet).filter(([sheet]) => !L.keep[sheet]).map(([sheet, rows]) => {
+        const hint = rows.find((r) => r.suggest);
+        return { id: L.f.name + '\u0000' + sheet, sheet, count: rows.length, sample: sampleOf(rows[0]), suggest: hint ? hint.suggest : '', why: hint ? hint.suggestWhy : '', value: '' };
+      });
+      if (L.groups.length) ask.push({ label: L.f.name, groups: L.groups });
+    }
+    let picked = {};
+    if (ask.length) {
+      toast('어디에 넣을지 먼저 정해 주세요', false, true);
+      picked = await askAssign(ask, { title: '어디에 넣을까요?', note: '이 파일에는 자율·진로를 알려 주는 기재영역 칸의 값이 없습니다. 임의로 나누지 않고, 선택하신 대로만 넣습니다.' });
+      if (!picked) for (const L of loaded) if (L.groups.length) L.cancelled = true;
+    }
+
+    // 3) 확정한 내용을 화면 자료에 넣는다
+    let done = 0;
+    for (const L of loaded) {
+      const f = L.f, parsed = L.parsed;
+      if (L.cancelled) { state.fileIssues.push({ level: 'warn', file: f.name, msg: `${f.name}: 어디에 넣을지 정하지 않아 불러오지 않았습니다.` }); continue; }
+      if (L.old) removeSource(L.old.id, true);
+      const assign = { ...L.keep };
+      for (const g of L.groups) assign[g.sheet] = picked[g.id];
+      const src = { id: ++state.seq, fileName: f.name, label: f.name.replace(/\.[^.]+$/, ''), assign };
+      state.sources.push(src);
+      for (const e of parsed.entries) {
+        const row = { id: ++state.seq, num: e.num, name: e.name, ck: classKey(e), text: e.text, sheet: e.sheet, row: e.row, suggest: e.suggest, suggestWhy: e.suggestWhy };
+        if (e.area) state.entries.push({ ...row, srcId: src.id, area: e.area, on: true });
+        else if (lacksArea(e)) placeRow(src, row);
+        else state.ignored.push({ ...row, srcId: src.id, kind: 'area', areaRaw: e.areaRaw });
+      }
+      for (const g of parsed.skipped) state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'noNum', sheet: g.sheet, row: g.row, num: null, name: g.name, ck: classKey(g), areaRaw: g.areaRaw, text: g.text });
+      for (const w of parsed.warnings) state.fileIssues.push({ level: 'err', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
+      if (!parsed.entries.length && !parsed.skipped.length) state.fileIssues.push({ level: 'warn', file: f.name, srcId: src.id, msg: `${f.name}: 내용이 적힌 행이 없습니다. (빈 양식이거나 내용 칸이 비어 있음)` });
+      done++;
     }
     const cs = classes();
     if (!cs.includes(state.cls)) state.cls = cs[0] || '';
@@ -223,20 +263,64 @@
     toast(`파일 ${done}/${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
   }
 
-  /** 영역을 알 수 없던 행(영역 칸이 비어 있고 단서도 없음)을 이 파일의 영역으로 넣거나, 자동으로 되돌린다 */
-  function setDefaultArea(src, area) {
-    src.defaultArea = area;
-    if (area) {
-      const mine = state.ignored.filter((g) => g.srcId === src.id && g.kind === 'area' && g.unassigned);
-      state.ignored = state.ignored.filter((g) => !mine.includes(g));
-      for (const g of mine) state.entries.push({ id: g.id, srcId: g.srcId, num: g.num, name: g.name, ck: g.ck, area, fromDefault: true, text: g.text, on: true, sheet: g.sheet, row: g.row });
-    } else {
-      const back = state.entries.filter((e) => e.srcId === src.id && e.fromDefault);
-      state.entries = state.entries.filter((e) => !back.includes(e));
-      for (const e of back) state.ignored.push({ id: e.id, srcId: e.srcId, kind: 'area', unassigned: true, sheet: e.sheet, row: e.row, num: e.num, name: e.name, ck: e.ck, areaRaw: '', text: e.text });
-    }
+  /** 나중에 분류를 바꾸고 싶을 때: 같은 창을 현재 선택값이 채워진 채로 다시 연다 */
+  async function editAssign(src) {
+    const rows = assignedRows(src);
+    const bySheet = {};
+    for (const r of rows) (bySheet[r.sheet] = bySheet[r.sheet] || []).push(r);
+    const groups = Object.entries(bySheet).map(([sheet, rs]) => ({ id: sheet, sheet, count: rs.length, sample: sampleOf(rs[0]), suggest: '', why: '', value: AREA_KEYS.includes(src.assign[sheet]) ? src.assign[sheet] : 'skip' }));
+    const res = await askAssign([{ label: src.fileName, groups }], { title: '분류 바꾸기', note: '시트별로 어디에 넣을지 다시 정할 수 있습니다. 카드에서 고친 글은 그대로 옮겨집니다.' });
+    if (!res) return;
+    for (const g of groups) src.assign[g.sheet] = res[g.id];
+    state.entries = state.entries.filter((e) => !rows.includes(e));
+    state.ignored = state.ignored.filter((g) => !rows.includes(g));
+    rows.forEach((r) => placeRow(src, r));
     state.exportNotes = [];
     render();
+  }
+
+  // ---------- 동글동글한 선택 버튼(알약) ----------
+  /** options: ['자율','진로','skip'...]. 현재 값은 강조하고, 누르면 onPick(값) */
+  function pills(options, value, onPick) {
+    return h('span', { class: 'pills', role: 'group' }, options.map((o) =>
+      h('button', { type: 'button', class: o === value ? 'on' : '', 'aria-pressed': o === value ? 'true' : 'false', onclick: () => onPick(o) }, o === 'skip' ? '넣지 않기' : o)));
+  }
+
+  /** 영역을 사용자가 정하는 창. files:[{label, groups:[{id,sheet,count,sample,suggest,why,value}]}] → {그룹id: 값} 또는 취소(null) */
+  function askAssign(files, opts) {
+    return new Promise((resolve) => {
+      const choice = {};
+      files.forEach((f) => f.groups.forEach((g) => { if (g.value) choice[g.id] = g.value; }));
+      const okBtn = h('button', { class: 'pri', type: 'button' }, '이대로 넣기');
+      const hint = h('span', { class: 'dhint' });
+      const sync = () => {
+        const left = files.reduce((n, f) => n + f.groups.filter((g) => !choice[g.id]).length, 0);
+        okBtn.disabled = left > 0;
+        hint.textContent = left ? `아직 고르지 않은 시트 ${left}개` : '모두 골랐어요';
+      };
+      const body = files.map((f) => h('div', { class: 'dfile' }, h('div', { class: 'dname' }, f.label), f.groups.map((g) => {
+        const holder = h('span');
+        const draw = () => holder.replaceChildren(pills([...AREA_KEYS, 'skip'], choice[g.id], (v) => { choice[g.id] = v; draw(); sync(); }));
+        draw();
+        return h('div', { class: 'dgroup' },
+          h('div', { class: 'dinfo' },
+            h('b', {}, `'${g.sheet}' 시트`), ` · ${g.count}건`,
+            h('div', { class: 'sample' }, `예) ${g.sample}`),
+            g.suggest ? h('div', { class: 'dsug' }, `참고: ${g.why}에 '${g.suggest}'이(가) 들어 있어요 (미리 선택하지는 않았어요)`) : null),
+          holder);
+      })));
+      const close = (v) => { document.removeEventListener('keydown', onKey); ov.remove(); resolve(v); };
+      const onKey = (ev) => { if (ev.key === 'Escape') close(null); };
+      okBtn.addEventListener('click', () => close({ ...choice }));
+      const ov = h('div', { id: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title },
+        h('div', { class: 'dbox block' },
+          h('h2', {}, opts.title), h('p', {}, opts.note),
+          h('div', { class: 'dbody' }, body),
+          h('div', { class: 'dfoot' }, hint, h('button', { type: 'button', onclick: () => close(null) }, '취소'), okBtn)));
+      document.addEventListener('keydown', onKey);
+      document.body.append(ov);
+      sync();
+    });
   }
 
   function removeSource(id, silent) {
@@ -282,22 +366,21 @@
       const mine = state.entries.filter((e) => e.srcId === s.id);
       const ig = state.ignored.filter((e) => e.srcId === s.id);
       const noNum = ig.filter((g) => g.kind === 'noNum').length;
-      const unset = ig.filter((g) => g.unassigned).length;
-      const other = ig.length - noNum - unset;
+      const skippedByUser = ig.filter((g) => g.userChoice).length;
+      const other = ig.length - noNum - skippedByUser;
       const issue = state.fileIssues.filter((i) => i.srcId === s.id);
       return h('div', { class: 'frow' },
         h('input', { value: s.label, 'aria-label': '활동명', title: '활동명 (참여현황 시트에 쓰입니다)', oninput: (ev) => { s.label = ev.target.value; } }),
         h('span', { class: 'fn', title: s.fileName }, s.fileName),
         h('span', { class: 'c' }, `${mine.filter((e) => e.area === '자율').length}건`),
         h('span', { class: 'c' }, `${mine.filter((e) => e.area === '진로').length}건`),
-        h('select', { 'aria-label': '이 파일의 영역', title: '기재영역 칸이 비어 있고 제목에도 단서가 없는 행을 어느 영역으로 넣을지', onchange: (ev) => setDefaultArea(s, ev.target.value) },
-          h('option', { value: '', selected: !s.defaultArea }, '자동'), AREAS.map((a) => h('option', { value: a.key, selected: s.defaultArea === a.key }, a.key))),
+        assignedRows(s).length ? h('button', { type: 'button', class: 'pillbtn', title: '영역 정보가 없던 시트의 분류를 다시 정합니다', onclick: () => editAssign(s) }, '분류 바꾸기') : h('span', { class: 'dash' }, '—'),
         h('span', {},
-          unset ? h('span', { class: 'badge err' }, `영역미지정 ${unset}`) : null,
+          skippedByUser ? h('span', { class: 'badge warn' }, `넣지않음 ${skippedByUser}`) : null,
           noNum ? h('span', { class: 'badge err' }, `번호없음 ${noNum}`) : null,
           other ? h('span', { class: 'badge warn' }, `무시 ${other}`) : null,
           issue.length ? h('span', { class: 'badge err' }, '확인') : null,
-          !unset && !noNum && !other && !issue.length ? h('span', { class: 'badge ok' }, '정상') : null),
+          !skippedByUser && !noNum && !other && !issue.length ? h('span', { class: 'badge ok' }, '정상') : null),
         h('button', { class: 'x', title: '이 파일 빼기', 'aria-label': '이 파일 빼기', onclick: () => removeSource(s.id) }, '✕'));
     });
     const det = h('details', { class: 'files block' },
@@ -313,10 +396,6 @@
   function renderNotes() {
     const items = [];
     for (const i of state.fileIssues) items.push({ level: i.level, msg: i.msg });
-    for (const src of state.sources) {
-      const n = state.ignored.filter((g) => g.srcId === src.id && g.unassigned).length;
-      if (n) items.push({ level: 'err', msg: `${src.fileName}: 기재영역을 알 수 없는 ${n}건이 있어 내보내지 않습니다. 위 '불러온 파일' 표에서 이 파일의 영역(자율/진로)을 골라 주세요.` });
-    }
     for (const g of A.unattached) items.push({ level: 'err', msg: `${g.kind === 'noNum' ? '번호 칸이 비어 있어 학생에 연결하지 못한 행' : '학생을 찾지 못한 행'} (내보내지 않음): ${g.detail}` });
     for (const n of state.exportNotes) items.push({ level: 'err', msg: `내보내기: ${n}` });
     if (!items.length) { $('notes').replaceChildren(); return; }
@@ -433,8 +512,7 @@
         h('input', { type: 'checkbox', checked: e.on, title: '합치기에 포함', 'aria-label': '합치기에 포함', onchange: (ev) => { e.on = ev.target.checked; el.classList.toggle('off', !e.on); refresh(); } }),
         h('span', { class: 'tag' }, srcLabel(e.srcId)),
         e.row ? h('span', {}, `${e.sheet} ${e.row}행`) : null,
-        h('select', { title: '영역 옮기기', 'aria-label': '영역 옮기기', onchange: (ev) => { e.area = ev.target.value; render(); } },
-          AREAS.map((a) => h('option', { value: a.key, selected: a.key === e.area }, a.key))),
+        pills(AREA_KEYS, e.area, (v) => { if (v !== e.area) { e.area = v; render(); } }),
         e.srcId == null ? h('button', { class: 'x', title: '삭제', onclick: () => { state.entries = state.entries.filter((x) => x !== e); render(); } }, '✕') : null,
         by),
       ta);
