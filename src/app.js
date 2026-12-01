@@ -616,14 +616,11 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
   function buildForms() {
-    const forms = window.DEPT_FORMS || [];
-    if (!forms.length) return;
-    const [main, ...others] = forms; // 첫 번째가 기본(부서별 양식)
+    const main = (window.DEPT_FORMS || [])[0]; // 기본 '부서별 양식' 하나만 제공
+    if (!main) return;
     $('forms').replaceChildren(
       h('span', {}, '부서에 보낼 양식이 필요하세요?'),
-      h('button', { type: 'button', class: 'dl', title: main.name, onclick: () => download(main.name, main.b64) }, '⬇ 부서별 양식 내려받기'),
-      others.length ? h('span', {}, '다른 양식') : null,
-      ...others.map((f) => h('button', { type: 'button', class: 'dl', title: f.name, onclick: () => download(f.name, f.b64) }, `⬇ ${f.label}`)));
+      h('button', { type: 'button', class: 'dl', title: main.name, onclick: () => download(main.name, main.b64) }, '⬇ 부서별 양식 내려받기'));
   }
 
   // ---------- 드래그앤드롭 / 파일 선택 ----------
