@@ -71,10 +71,16 @@
   const H_NUM = (c) => /^(번호|출석번호|no\.?|번)$/i.test(c);
   const H_SID = (c) => c === '학번';
   const H_NAME = (c) => /^(이름|성명|학생명|학생이름|성함)$/.test(c);
-  const H_GRADE = (c) => /^학년$/.test(c) || /^\d?학년$/.test(c);
+  const H_GRADE = (c) => /^\d?학년$/.test(c);
   const H_CLS = (c) => /^(반|학급)$/.test(c);
-  const H_AREA = (c) => /(기재영역|활동영역|활동구분|영역|구분|항목)/.test(c) && !/내용|특기/.test(c);
-  const H_TEXT = (c) => /(기재내용|특기사항|세부능력|내용|기록|누가|활동|의견|소감)/.test(c);
+  const H_AREA = (c) => /(기재영역|활동영역|활동구분|영역|구분|항목)/.test(c) && !/내용|특기|문구/.test(c);
+  // 내용이 아닌 열(글자수·바이트·연번·시간·학교명 등)
+  const H_META = (c) => /(글자수|바이트|남은|연번|순번|NEIS|이수|시간|여부|학교|전공분야|주제|담당|비고)/i.test(c);
+  // 분명한 단어('기재내용','문구','진로특기' 등)가 있으면 긴 안내 문구에 '글자수'가 섞여 있어도 내용 열로 본다
+  const H_TEXT_STRONG = (c) => /(기재내용|기재문구|문구|특기사항|진로특기|진특|세부능력)/.test(c);
+  const H_TEXT = (c) => H_TEXT_STRONG(c) || (/(특기|내용|기록|누가|활동|의견|소감)/.test(c) && !H_META(c));
+  const isHeaderRow = (cells) => (cells.some(H_NUM) || cells.some(H_SID)) && cells.some(H_NAME);
+  const isNumeric = (v) => /^[\d.,\s]+$/.test(String(v == null ? '' : v)) && String(v).trim() !== '';
 
   /** 학번(예: 30201 → 3학년 2반 1번, 3201 → 3학년 2반 1번) */
   function splitStudentId(v) {
@@ -84,10 +90,17 @@
     return null;
   }
 
+  /** 문구 안에 영역 이름이 하나만 나오면 그 영역, 아니면 '' (자율·진로가 함께 나오면 모호하므로 추정하지 않음) */
+  function singleArea(text) {
+    const hit = AREAS.filter((a) => a.match.test(String(text).replace(/\s+/g, ''))).map((a) => a.key);
+    return hit.length === 1 ? hit[0] : '';
+  }
+
   /**
    * 부서별 양식 통합문서(XLSX.read 결과)에서 활동 내용을 읽는다.
    * 양식이 달라도 머리글(학년·반·번호·이름·영역·내용)을 이름으로 찾는다. 열 순서·위치는 상관없다.
-   * opts.fileName: 영역 칸이 없을 때 파일 이름에서 영역을 추정하는 데 쓴다. opts.rowLimit: 읽기를 제한한 행 수(닿으면 경고).
+   * 한 시트에 머리글이 여러 번 나와도(표가 여러 개) 표마다 따로 읽는다.
+   * opts.fileName: 영역을 추정하는 데 쓴다. opts.rowLimit: 읽기를 제한한 행 수(닿으면 경고).
    * 반환: { entries:[{num,name,grade,cls,areaRaw,area,inferred,text,sheet,row}], warnings:[string], skipped:[번호 없는 행], notes:[string] }
    */
   function parseActivityWorkbook(wb, XLSX, opts) {
@@ -101,63 +114,71 @@
       const lastRow = trimRange(ws, XLSX);
       if (opts && opts.rowLimit && lastRow + 1 >= opts.rowLimit) warnings.push(`'${sheetName}' 시트: ${opts.rowLimit}행까지만 읽었습니다. 그 아래 내용은 읽지 못했을 수 있습니다`);
       const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
-      // 머리글 행: 번호(또는 학번)와 이름 머리글이 함께 있는 첫 행
-      let h = -1;
-      for (let i = 0; i < Math.min(aoa.length, 40); i++) {
-        const cells = aoa[i].map(clean);
-        if ((cells.some(H_NUM) || cells.some(H_SID)) && cells.some(H_NAME)) { h = i; break; }
-      }
-      if (h < 0) {
+
+      // 머리글 행을 모두 찾는다(표가 여러 개일 수 있음)
+      const headers = [];
+      for (let i = 0; i < aoa.length; i++) if (isHeaderRow(aoa[i].map(clean))) headers.push(i);
+      if (!headers.length) {
         if (aoa.some((r) => r.some((c) => String(c).trim()))) warnings.push(`'${sheetName}' 시트: 머리글(번호·이름)을 찾지 못해 읽지 못함`);
         continue;
       }
-      const head = aoa[h].map(clean);
-      const find = (pred) => head.findIndex(pred);
-      const cNum = find(H_NUM), cSid = find(H_SID), cName = find(H_NAME);
-      const cGrade = find(H_GRADE), cCls = find(H_CLS);
-      const cArea = find(H_AREA);
-      const idCols = new Set([cNum, cSid, cName, cGrade, cCls, cArea].filter((x) => x >= 0));
-      const data = aoa.slice(h + 1);
-      // 내용 열: 머리글이 내용스러운 열 중 글이 가장 많은 열. 없으면 글이 가장 많은 열
-      const total = (c) => data.reduce((n, r) => n + String(r[c] == null ? '' : r[c]).trim().length, 0);
-      const cols = head.map((_, c) => c).filter((c) => !idCols.has(c));
-      let cands = cols.filter((c) => H_TEXT(head[c]));
-      if (!cands.length) cands = cols;
-      cands = cands.filter((c) => total(c) > 0).sort((a, b) => total(b) - total(a));
-      if (!cands.length) continue; // 내용이 하나도 없는 시트(빈 양식)는 정상. 파일 전체가 비면 화면에서 따로 알린다
-      const cText = cands[0];
-      const others = cands.slice(1).filter((c) => H_TEXT(head[c]) && total(c) > 0);
-      if (others.length) warnings.push(`'${sheetName}' 시트: 내용 열이 여러 개입니다. '${aoa[h][cText]}' 열만 읽었고, 읽지 않은 열: ${others.map((c) => `'${aoa[h][c]}'`).join(', ')}`);
-      const textHead = head[cText];
+      // 첫 머리글 위의 제목 줄에서 영역을 알 수 있으면 사용(자율·진로가 함께 나오면 쓰지 않음)
+      const titleArea = singleArea(aoa.slice(0, headers[0]).map((r) => r.join(' ')).join(' '));
 
       let inferredN = 0, inferredArea = '';
-      for (let r = h + 1; r < aoa.length; r++) {
-        const row = aoa[r];
-        const text = String(row[cText] == null ? '' : row[cText]).replace(/\r\n?/g, '\n').trim();
-        if (!text) continue;
-        let n = cNum >= 0 ? num(row[cNum]) : null;
-        let grade = cGrade >= 0 ? num(row[cGrade]) : null;
-        let cls = cCls >= 0 ? num(row[cCls]) : null;
-        if (cSid >= 0) {
-          const sid = splitStudentId(row[cSid]);
-          if (sid) { if (n == null) n = sid.num; if (grade == null) grade = sid.grade; if (cls == null) cls = sid.cls; }
+      headers.forEach((h, hi) => {
+        const end = hi + 1 < headers.length ? headers[hi + 1] : aoa.length;
+        const head = aoa[h].map(clean);
+        const find = (pred) => head.findIndex(pred);
+        const cNum = find(H_NUM), cSid = find(H_SID), cName = find(H_NAME);
+        const cGrade = find(H_GRADE), cCls = find(H_CLS);
+        const cArea = find(H_AREA);
+        const idCols = new Set([cNum, cSid, cName, cGrade, cCls, cArea].filter((x) => x >= 0));
+        const data = aoa.slice(h + 1, end);
+        const cell = (r, c) => String(r[c] == null ? '' : r[c]);
+        const total = (c) => data.reduce((n, r) => n + cell(r, c).trim().length, 0);
+        const cols = head.map((_, c) => c).filter((c) => !idCols.has(c));
+        // 내용 열: 머리글이 내용스러운 열. 없으면 머리글이 비었거나 낯선 열 중, 숫자만 있는 열·글자수 계산 열을 뺀 열
+        let cands = cols.filter((c) => H_TEXT(head[c]));
+        if (!cands.length) {
+          cands = cols.filter((c) => !H_META(head[c]) && data.some((r) => cell(r, c).trim() && !isNumeric(r[c])));
         }
-        const name = cName >= 0 ? String(row[cName]).trim() : '';
-        const areaRaw = cArea >= 0 ? String(row[cArea]).trim() : '';
-        let area = normalizeArea(areaRaw);
-        let inferred = false;
-        if (!area) {
-          // 영역 칸이 없거나 알 수 없을 때: 내용 열 머리글 → 시트 이름 → 파일 이름 순으로 추정
-          const guess = normalizeArea(textHead) || normalizeArea(sheetName) || normalizeArea(fileName);
-          if (guess && !areaRaw) { area = guess; inferred = true; inferredN++; inferredArea = guess; }
+        cands = cands.filter((c) => total(c) > 0).sort((a, b) => total(b) - total(a));
+        if (!cands.length) return; // 내용이 하나도 없는 표(빈 양식)는 정상
+        const cText = cands[0];
+        const others = cands.slice(1).filter((c) => H_TEXT(head[c]));
+        if (others.length) warnings.push(`'${sheetName}' 시트: 내용 열이 여러 개입니다. '${aoa[h][cText]}' 열만 읽었고, 읽지 않은 열: ${others.map((c) => `'${aoa[h][c]}'`).join(', ')}`);
+        const textHead = head[cText];
+        const headerArea = singleArea(textHead);
+
+        for (let r = h + 1; r < end; r++) {
+          const row = aoa[r];
+          const text = cell(row, cText).replace(/\r\n?/g, '\n').trim();
+          if (!text) continue;
+          let n = cNum >= 0 ? num(row[cNum]) : null;
+          let grade = cGrade >= 0 ? num(row[cGrade]) : null;
+          let cls = cCls >= 0 ? num(row[cCls]) : null;
+          if (cSid >= 0) {
+            const sid = splitStudentId(row[cSid]);
+            if (sid) { if (n == null) n = sid.num; if (grade == null) grade = sid.grade; if (cls == null) cls = sid.cls; }
+          }
+          const name = cName >= 0 ? cell(row, cName).trim() : '';
+          const areaRaw = cArea >= 0 ? cell(row, cArea).trim() : '';
+          let area = normalizeArea(areaRaw);
+          let inferred = false;
+          if (!area && !areaRaw) {
+            // 영역 칸이 비었거나 없을 때의 추정: 내용 열 머리글 → (영역 열이 아예 없을 때만) 제목 → 시트 이름 → 파일 이름
+            const guess = headerArea || (cArea < 0 ? titleArea || singleArea(sheetName) || singleArea(fileName) : '');
+            if (guess) { area = guess; inferred = true; inferredN++; inferredArea = guess; }
+          }
+          if (n == null) {
+            skipped.push({ sheet: sheetName, row: r + 1, name, grade, cls, areaRaw, area, text });
+            continue;
+          }
+          entries.push({ num: n, name, grade, cls, areaRaw, area, inferred, text, sheet: sheetName, row: r + 1 });
         }
-        if (n == null) {
-          skipped.push({ sheet: sheetName, row: r + 1, name, grade, cls, areaRaw, area, text });
-          continue;
-        }
-        entries.push({ num: n, name, grade, cls, areaRaw, area, inferred, text, sheet: sheetName, row: r + 1 });
-      }
-      if (inferredN) notes.push(`'${sheetName}' 시트: 영역 칸이 없어 이름에서 '${inferredArea}'(으)로 분류함 (${inferredN}건)`);
+      });
+      if (inferredN) notes.push(`'${sheetName}' 시트: 영역 칸이 없거나 비어 있어 머리글·제목에서 '${inferredArea}'(으)로 분류함 (${inferredN}건)`);
     }
     return { entries, warnings, skipped, notes };
   }

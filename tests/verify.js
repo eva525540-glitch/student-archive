@@ -77,6 +77,42 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(ms < 500, `큰 범위 시트를 빠르게 읽음 (${ms}ms)`);
 }
 
+// 2-4) 실제 부서별 양식 2·3 (값을 채워서 읽기)
+{
+  const set = (wb, sheet, cells) => { for (const [k, v] of Object.entries(cells)) wb.Sheets[sheet][k] = { t: typeof v === 'number' ? 'n' : 's', v }; };
+  const reread = (wb) => XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+
+  // 양식2: 수학프로젝트(머리글 2행, 학번 열 있음) / 지식공유(내용 열 머리글이 비어 있음)
+  const w2 = XLSX.readFile(path.join(root, '부서별 양식2.xlsx'));
+  const [s1, s2] = w2.SheetNames;
+  set(w2, s1, { B3: 1, C3: 2, D3: 1, F3: '김하나', G3: '진로', H3: '수학 주제탐구 프로젝트에서 팀장으로 활동함.',
+                B4: 1, C4: 2, D4: 2, F4: '이둘', G4: '자율', H4: '수학 프로젝트 발표를 함.' });
+  set(w2, s2, { B4: 1, C4: 2, D4: 1, F4: '김하나', G4: '진로', H4: '과학 지식 공유 영상을 제작함.',
+                B5: 1, C5: 2, D5: 3, F5: '박셋', H5: '영역 칸을 비워 둔 학생.' });
+  const r2 = Core.parseActivityWorkbook(reread(w2), XLSX, { fileName: '부서별 양식2.xlsx' });
+  const a = r2.entries.filter((e) => e.sheet === s1), b = r2.entries.filter((e) => e.sheet === s2);
+  ok(a.length === 2 && a[0].num === 1 && a[0].area === '진로' && a[1].area === '자율' && a[0].text.startsWith('수학 주제탐구'), '양식2 수학프로젝트: 머리글 2행·학번 열이 있어도 정확히 읽음');
+  ok(b.length === 2 && b[0].text === '과학 지식 공유 영상을 제작함.', '양식2 지식공유: 머리글이 빈 내용 열(H)을 찾아 읽음');
+  ok(b.every((e) => e.num !== e.row), '연번(A열)을 내용으로 착각하지 않음');
+  ok(b[0].area === '진로' && b[1].area === null && b[1].areaRaw === '', '영역 칸이 비어 있으면 제목으로 추정하지 않고 미지정으로 남김');
+
+  // 양식3: 표 2개짜리 시트 / 제목에 영역이 있는 시트 / 영역 단서가 없는 시트
+  const w3 = XLSX.readFile(path.join(root, '부서별양식3.xlsx'));
+  const [t1, t2, t3] = w3.SheetNames;
+  set(w3, t1, { B2: 3, C2: 2, D2: 1, E2: '김하나', J2: '공유학교 프로그램에 참여하여 진로를 탐색함.',
+                B7: 3, C7: 2, D7: 2, E7: '이둘', J7: '두 번째 표의 학생 내용.' });
+  set(w3, t2, { C5: 3, D5: 2, E5: 3, F5: '박셋', H5: '전공 탐색 링크 활동에 참가함.' });
+  set(w3, t3, { A2: 3, B2: 2, C2: 4, D2: '최넷', E2: '영역을 알 수 없는 문구.' });
+  const r3 = Core.parseActivityWorkbook(reread(w3), XLSX, { fileName: '부서별양식3.xlsx' });
+  const c = r3.entries.filter((e) => e.sheet === t1);
+  ok(c.length === 2 && c[0].area === '진로' && c[1].num === 2 && c[1].row === 7, '양식3 공유학교: 표가 2개여도 둘 다 읽고, 머리글 반복 줄을 데이터로 읽지 않음');
+  ok(r3.skipped.length === 0, "반복된 머리글이 '번호 없음' 오류로 잡히지 않음");
+  const d = r3.entries.filter((e) => e.sheet === t2);
+  ok(d.length === 1 && d[0].num === 3 && d[0].area === '진로' && d[0].inferred, "양식3 '1': 제목·머리글('진로특기')에서 진로로 분류");
+  const e3 = r3.entries.filter((e) => e.sheet === t3);
+  ok(e3.length === 1 && e3[0].num === 4 && e3[0].area === null && e3[0].areaRaw === '', "양식3 '2': 영역을 알 수 없으면 미지정으로 남김(사라지지 않음)");
+}
+
 // 3) 양식에 채워서 내보내기
 (async () => {
   const tpl = fs.readFileSync(path.join(root, '생기부 입력용(바이트 계산).xlsx'));

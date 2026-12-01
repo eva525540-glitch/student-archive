@@ -144,12 +144,13 @@
       let num = g.num;
       if (num == null && g.name && nameNums[g.name] && nameNums[g.name].size === 1) num = [...nameNums[g.name]][0];
       if (num == null || !info[num]) { unattached.push({ ...g, detail }); continue; }
-      const msg = g.kind === 'area'
-        ? `자율·진로가 아닌 활동은 내보내지 않음 (영역: ${g.areaRaw || '비어 있음'})`
+      const kind = g.unassigned ? 'unassigned' : g.kind;
+      const msg = g.unassigned ? `영역이 정해지지 않아 내보내지 않음 (파일 표에서 영역을 골라 주세요)`
+        : g.kind === 'area' ? `자율·진로가 아닌 활동은 내보내지 않음 (영역: ${g.areaRaw})`
         : `번호 칸이 비어 있어 이름으로 연결했지만 내보내지 않음`;
-      const ex = info[num].issues.find((i) => i.kind === g.kind);
+      const ex = info[num].issues.find((i) => i.kind === kind);
       if (ex) { ex.details.push(detail); ex.count++; ex.msg = `${msg} ${ex.count}건`; }
-      else info[num].issues.push({ level: 'warn', kind: g.kind, area: null, msg: `${msg} 1건`, count: 1, details: [detail] });
+      else info[num].issues.push({ level: g.unassigned ? 'err' : 'warn', kind, area: null, msg: `${msg} 1건`, count: 1, details: [detail] });
     }
 
     let err = 0, warn = 0, bad = 0, flagged = 0;
@@ -195,12 +196,15 @@
         const wb = XLSX.read(bufs[i], { type: 'array', sheetRows: ROW_LIMIT + 1, cellStyles: false, cellHTML: false, cellFormula: false });
         const parsed = parseActivityWorkbook(wb, XLSX, { fileName: f.name, rowLimit: ROW_LIMIT });
         const old = state.sources.find((s) => s.fileName === f.name);
+        const keep = old ? old.defaultArea || '' : ''; // 같은 파일을 다시 놓아도 고른 영역은 유지
         if (old) removeSource(old.id, true);
-        const src = { id: ++state.seq, fileName: f.name, label: f.name.replace(/\.[^.]+$/, '') };
+        const src = { id: ++state.seq, fileName: f.name, label: f.name.replace(/\.[^.]+$/, ''), defaultArea: keep };
         state.sources.push(src);
         for (const e of parsed.entries) {
-          if (e.area) state.entries.push({ id: ++state.seq, srcId: src.id, num: e.num, name: e.name, ck: classKey(e), area: e.area, text: e.text, on: true, sheet: e.sheet, row: e.row });
-          else state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'area', sheet: e.sheet, row: e.row, num: e.num, name: e.name, ck: classKey(e), areaRaw: e.areaRaw, text: e.text });
+          const byDefault = !e.area && !e.areaRaw && keep;
+          const area = e.area || (byDefault ? keep : null);
+          if (area) state.entries.push({ id: ++state.seq, srcId: src.id, num: e.num, name: e.name, ck: classKey(e), area, fromDefault: !!byDefault, text: e.text, on: true, sheet: e.sheet, row: e.row });
+          else state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'area', unassigned: !e.areaRaw, sheet: e.sheet, row: e.row, num: e.num, name: e.name, ck: classKey(e), areaRaw: e.areaRaw, text: e.text });
         }
         for (const g of parsed.skipped) state.ignored.push({ id: ++state.seq, srcId: src.id, kind: 'noNum', sheet: g.sheet, row: g.row, num: null, name: g.name, ck: classKey(g), areaRaw: g.areaRaw, text: g.text });
         for (const w of parsed.warnings) state.fileIssues.push({ level: 'err', file: f.name, srcId: src.id, msg: `${f.name}: ${w}` });
@@ -217,6 +221,22 @@
     render();
     const bad = state.fileIssues.filter((i) => i.level === 'err').length;
     toast(`파일 ${done}/${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
+  }
+
+  /** 영역을 알 수 없던 행(영역 칸이 비어 있고 단서도 없음)을 이 파일의 영역으로 넣거나, 자동으로 되돌린다 */
+  function setDefaultArea(src, area) {
+    src.defaultArea = area;
+    if (area) {
+      const mine = state.ignored.filter((g) => g.srcId === src.id && g.kind === 'area' && g.unassigned);
+      state.ignored = state.ignored.filter((g) => !mine.includes(g));
+      for (const g of mine) state.entries.push({ id: g.id, srcId: g.srcId, num: g.num, name: g.name, ck: g.ck, area, fromDefault: true, text: g.text, on: true, sheet: g.sheet, row: g.row });
+    } else {
+      const back = state.entries.filter((e) => e.srcId === src.id && e.fromDefault);
+      state.entries = state.entries.filter((e) => !back.includes(e));
+      for (const e of back) state.ignored.push({ id: e.id, srcId: e.srcId, kind: 'area', unassigned: true, sheet: e.sheet, row: e.row, num: e.num, name: e.name, ck: e.ck, areaRaw: '', text: e.text });
+    }
+    state.exportNotes = [];
+    render();
   }
 
   function removeSource(id, silent) {
@@ -262,24 +282,28 @@
       const mine = state.entries.filter((e) => e.srcId === s.id);
       const ig = state.ignored.filter((e) => e.srcId === s.id);
       const noNum = ig.filter((g) => g.kind === 'noNum').length;
-      const other = ig.length - noNum;
+      const unset = ig.filter((g) => g.unassigned).length;
+      const other = ig.length - noNum - unset;
       const issue = state.fileIssues.filter((i) => i.srcId === s.id);
       return h('div', { class: 'frow' },
         h('input', { value: s.label, 'aria-label': '활동명', title: '활동명 (참여현황 시트에 쓰입니다)', oninput: (ev) => { s.label = ev.target.value; } }),
         h('span', { class: 'fn', title: s.fileName }, s.fileName),
         h('span', { class: 'c' }, `${mine.filter((e) => e.area === '자율').length}건`),
         h('span', { class: 'c' }, `${mine.filter((e) => e.area === '진로').length}건`),
+        h('select', { 'aria-label': '이 파일의 영역', title: '기재영역 칸이 비어 있고 제목에도 단서가 없는 행을 어느 영역으로 넣을지', onchange: (ev) => setDefaultArea(s, ev.target.value) },
+          h('option', { value: '', selected: !s.defaultArea }, '자동'), AREAS.map((a) => h('option', { value: a.key, selected: s.defaultArea === a.key }, a.key))),
         h('span', {},
+          unset ? h('span', { class: 'badge err' }, `영역미지정 ${unset}`) : null,
           noNum ? h('span', { class: 'badge err' }, `번호없음 ${noNum}`) : null,
           other ? h('span', { class: 'badge warn' }, `무시 ${other}`) : null,
           issue.length ? h('span', { class: 'badge err' }, '확인') : null,
-          !noNum && !other && !issue.length ? h('span', { class: 'badge ok' }, '정상') : null),
+          !unset && !noNum && !other && !issue.length ? h('span', { class: 'badge ok' }, '정상') : null),
         h('button', { class: 'x', title: '이 파일 빼기', 'aria-label': '이 파일 빼기', onclick: () => removeSource(s.id) }, '✕'));
     });
     const det = h('details', { class: 'files block' },
       h('summary', {}, `불러온 파일 ${state.sources.length}개`, h('span', { class: 'hint' }, '활동명을 고치면 참여현황 시트에 반영됩니다')),
       h('div', { class: 'ftable' },
-        h('div', { class: 'frow head' }, h('span', {}, '활동명'), h('span', { class: 'fn' }, '파일'), h('span', { class: 'c' }, '자율'), h('span', { class: 'c' }, '진로'), h('span', {}, '점검'), h('span', {})),
+        h('div', { class: 'frow head' }, h('span', {}, '활동명'), h('span', { class: 'fn' }, '파일'), h('span', { class: 'c' }, '자율'), h('span', { class: 'c' }, '진로'), h('span', {}, '영역'), h('span', {}, '점검'), h('span', {})),
         rows));
     if (state.filesOpen) det.setAttribute('open', '');
     det.addEventListener('toggle', () => { state.filesOpen = det.open; });
@@ -289,6 +313,10 @@
   function renderNotes() {
     const items = [];
     for (const i of state.fileIssues) items.push({ level: i.level, msg: i.msg });
+    for (const src of state.sources) {
+      const n = state.ignored.filter((g) => g.srcId === src.id && g.unassigned).length;
+      if (n) items.push({ level: 'err', msg: `${src.fileName}: 기재영역을 알 수 없는 ${n}건이 있어 내보내지 않습니다. 위 '불러온 파일' 표에서 이 파일의 영역(자율/진로)을 골라 주세요.` });
+    }
     for (const g of A.unattached) items.push({ level: 'err', msg: `${g.kind === 'noNum' ? '번호 칸이 비어 있어 학생에 연결하지 못한 행' : '학생을 찾지 못한 행'} (내보내지 않음): ${g.detail}` });
     for (const n of state.exportNotes) items.push({ level: 'err', msg: `내보내기: ${n}` });
     if (!items.length) { $('notes').replaceChildren(); return; }
