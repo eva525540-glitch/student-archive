@@ -195,6 +195,8 @@
     if (!cs.includes(state.cls)) state.cls = cs[0] || '';
     if (state.filesOpen == null) state.filesOpen = state.sources.length <= 5;
     render();
+    const bad = state.fileIssues.filter((i) => i.level === 'err').length;
+    toast(`파일 ${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
   }
 
   function removeSource(id, silent) {
@@ -455,15 +457,29 @@
 
   // ---------- 드래그앤드롭 / 파일 선택 ----------
   const isFiles = (ev) => ev.dataTransfer && [...ev.dataTransfer.types].includes('Files');
-  let depth = 0;
-  window.addEventListener('dragenter', (ev) => { if (isFiles(ev)) { depth++; document.body.classList.add('dragging'); } });
-  window.addEventListener('dragleave', (ev) => { if (isFiles(ev) && --depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
-  window.addEventListener('dragover', (ev) => { if (isFiles(ev)) ev.preventDefault(); });
+  // 끄는 동안 dragover가 계속 오는지로 판단한다(요소를 드나들 때 생기는 enter/leave 흔들림에 영향받지 않음)
+  let dragTimer = 0;
+  const endDrag = () => { clearTimeout(dragTimer); document.body.classList.remove('dragging'); };
+  window.addEventListener('dragover', (ev) => {
+    if (!isFiles(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+    document.body.classList.add('dragging');
+    clearTimeout(dragTimer); dragTimer = setTimeout(endDrag, 200);
+  }, true);
   window.addEventListener('drop', (ev) => {
     if (!isFiles(ev)) return;
-    ev.preventDefault(); depth = 0; document.body.classList.remove('dragging');
-    addFiles([...ev.dataTransfer.files]);
-  });
+    ev.preventDefault(); ev.stopPropagation(); endDrag();
+    const files = [...ev.dataTransfer.files]; // await 전에 바로 꺼내 둔다
+    if (files.length) addFiles(files);
+  }, true);
+  window.addEventListener('dragend', endDrag);
+
+  let toastTimer = 0;
+  function toast(msg, err) {
+    const el = $('toast'); el.textContent = msg; el.className = err ? 'err' : ''; el.style.display = 'block';
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.style.display = 'none'; }, 4500);
+  }
   $('drop').addEventListener('click', () => $('file').click());
   $('drop').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('file').click(); } });
   $('file').addEventListener('change', (ev) => { addFiles([...ev.target.files]); ev.target.value = ''; });

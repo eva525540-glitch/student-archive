@@ -48,7 +48,14 @@
   #drop { --ext:#cfe8d6; border:2.5px dashed #8fb3a0; background:linear-gradient(180deg,#f7fff7,var(--mint)); padding:18px 24px; display:flex; align-items:center; gap:18px; cursor:pointer; transition:.15s; }
   #drop .t strong { display:block; font-family:var(--round); font-size:18px; color:var(--ink); }
   #drop .t span { color:var(--sub); font-size:13px; }
-  #drop.over, body.dragging #drop { --ext:var(--pink); border-color:var(--pink-d); background:var(--pink-bg); transform:translate(-3px,-3px); }
+  body.dragging #drop { --ext:var(--pink); border-color:var(--pink-d); background:var(--pink-bg); }
+  /* 파일을 끄는 동안 화면 전체를 놓는 곳으로 안내(클릭은 통과) */
+  #veil { position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center; pointer-events:none; background:rgba(240,248,255,.78); }
+  body.dragging #veil { display:flex; }
+  #veil div { font-family:var(--round); font-size:26px; font-weight:700; color:#4a2431; background:linear-gradient(180deg,#ffd0d8,var(--pink)); border:2px solid var(--pink-d); border-radius:20px; padding:26px 44px;
+              box-shadow:1px 1px 0 var(--pink-d),2px 2px 0 var(--pink-d),3px 3px 0 var(--pink-d),4px 4px 0 var(--pink-d),5px 5px 0 var(--pink-d),6px 6px 0 var(--pink-d),7px 7px 0 var(--pink-d),12px 18px 24px rgba(112,128,144,.25); }
+  #toast { position:fixed; top:18px; left:50%; transform:translateX(-50%); z-index:60; background:var(--ok-bg); color:var(--ok-ink); border:1.5px solid #a8dfbc; border-radius:14px; padding:10px 22px; font-weight:700; box-shadow:0 6px 0 #b5e6c6,0 12px 20px rgba(112,128,144,.2); display:none; }
+  #toast.err { background:var(--pink-bg); color:var(--pink-ink); border-color:var(--pink); box-shadow:0 6px 0 var(--pink),0 12px 20px rgba(112,128,144,.2); }
   #drop:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline:3px solid var(--pink-d); outline-offset:2px; }
 
   /* 요약 블록 */
@@ -170,6 +177,8 @@
 </style>
 </head>
 <body>
+<div id="veil"><div>여기에 놓으세요</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <header>
   <div class="txt">
     <h1>생기부 <em>취합기</em></h1>
