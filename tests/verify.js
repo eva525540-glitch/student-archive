@@ -30,12 +30,39 @@ put('활동1', 6, [3, 2, 1, '김하나', '자율', '학급 자치회 활동에 �
 put('활동2', 4, [3, 2, 1, '김하나', '진로', '진로 멘토링에 참여하여 성장함.']);
 put('활동2', 5, [3, 2, 40, '없는학생', '진로', '번호가 양식 밖.']);
 put('활동2', 6, [3, 2, 3, '박셋', '체육', '분류 안 되는 영역.']);
+put('활동2', 7, [3, 2, '', '번호없음', '진로', '번호 칸이 비어 있음.']);
 const dept = XLSX.read(XLSX.write(deptWb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
 const parsed = Core.parseActivityWorkbook(dept, XLSX);
 ok(parsed.entries.length === 6, `활동 6건 읽음 (${parsed.entries.length})`);
+ok(parsed.skipped.length === 1 && parsed.skipped[0].name === '번호없음' && parsed.skipped[0].row === 7, '번호 없는 행은 사라지지 않고 skipped에 남음');
+ok(parsed.entries.every((e) => e.row > 3), '원본 행 번호 보존');
 ok(parsed.entries[0].num === 1 && parsed.entries[0].name === '김하나' && parsed.entries[0].area === '진로', '번호·이름·영역 인식');
 ok(parsed.entries.find((e) => e.num === 3).area === null, "모르는 영역('체육')은 미분류");
 ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
+
+// 2-2) 부서마다 다른 양식도 머리글로 읽기
+{
+  const wb = XLSX.utils.book_new();
+  const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), name);
+  add('진로활동', [['2026 진로부 자료'], [], ['No.', '성명', '진로활동 특기사항', '비고'], [1, '김하나', '진로 검사를 실시함.', '메모'], [2, '이둘', '', ''], [3, '박셋', '진로 강연을 들음.', '']]);
+  add('섞인순서', [['이름', '내용', '반', '학년', '번호', '구분'], ['오다섯', '학급 봉사를 함.', 2, 3, 5, '자율활동'], ['육여섯', '모르는 구분.', 2, 3, 6, '체육']]);
+  add('학번형', [['학번', '성명', '자율활동 내용'], [30203, '삼번', '자치회 임원으로 활동함.'], ['', '학번없음', '학번이 비어 있음.']]);
+  add('내용열두개', [['번호', '이름', '활동내용', '세부내용'], [1, '가나', '짧은 글', '아주 긴 두번째 글입니다. '.repeat(5)]]);
+  add('메모', [['아무 표', '아닌 시트'], ['가', '나']]);
+  const r = Core.parseActivityWorkbook(XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' }), XLSX, { fileName: '진로부_자료.xlsx' });
+  const by = (sheet) => r.entries.filter((e) => e.sheet === sheet);
+  ok(by('진로활동').length === 2 && by('진로활동')[0].area === '진로' && by('진로활동')[0].inferred === true, "영역 칸이 없으면 내용 머리글('진로활동 특기사항')로 추정");
+  ok(!by('진로활동').some((e) => e.text === '메모'), "'비고' 같은 다른 열은 내용으로 읽지 않음");
+  const m = by('섞인순서');
+  ok(m.length === 2 && m[0].num === 5 && m[0].grade === 3 && m[0].cls === 2 && m[0].area === '자율' && m[0].text === '학급 봉사를 함.', '열 순서가 달라도 학년·반·번호·내용을 정확히 읽음');
+  ok(m[1].area === null, "알 수 없는 구분('체육')은 추정하지 않고 미분류로 남김");
+  const sid = by('학번형');
+  ok(sid.length === 1 && sid[0].num === 3 && sid[0].grade === 3 && sid[0].cls === 2, '학번(30203)을 3학년 2반 3번으로 나눔');
+  ok(r.skipped.some((g) => g.name === '학번없음'), '학번도 번호도 없는 행은 skipped에 남음');
+  ok(r.warnings.some((w) => w.includes('내용 열이 여러 개')), '내용 열이 둘이면 읽지 않은 열을 경고');
+  ok(r.warnings.some((w) => w.includes("'메모'")), '머리글 없는 시트는 경고');
+  ok(r.notes.some((n) => n.includes('진로')), '추정 분류 안내 문구 생성');
+}
 
 // 3) 양식에 채워서 내보내기
 (async () => {
@@ -46,6 +73,8 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
     names: { 1: '김하나', 2: '이둘' },
     status: { 진로: { 1: '진로탐색, 멘토링' } },
   });
+  const tn = await Core.templateNumbers(JSZip, tpl);
+  ok(tn['진로'].length === 25 && tn['자율'][0] === 1, '양식의 학생 번호 목록 읽기 (25명)');
   ok(res.warnings.some((w) => w.includes('40번')), '양식에 없는 번호는 경고: ' + res.warnings.join(' / '));
 
   // XML이 모두 올바른지

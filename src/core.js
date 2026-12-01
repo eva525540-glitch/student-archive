@@ -45,49 +45,96 @@
   };
   const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, '');
 
+  // ---- 부서마다 다른 양식을 머리글 이름으로 찾아 읽는다 ----
+  const H_NUM = (c) => /^(번호|출석번호|no\.?|번)$/i.test(c);
+  const H_SID = (c) => c === '학번';
+  const H_NAME = (c) => /^(이름|성명|학생명|학생이름|성함)$/.test(c);
+  const H_GRADE = (c) => /^학년$/.test(c) || /^\d?학년$/.test(c);
+  const H_CLS = (c) => /^(반|학급)$/.test(c);
+  const H_AREA = (c) => /(기재영역|활동영역|활동구분|영역|구분|항목)/.test(c) && !/내용|특기/.test(c);
+  const H_TEXT = (c) => /(기재내용|특기사항|세부능력|내용|기록|누가|활동|의견|소감)/.test(c);
+
+  /** 학번(예: 30201 → 3학년 2반 1번, 3201 → 3학년 2반 1번) */
+  function splitStudentId(v) {
+    const d = String(v == null ? '' : v).replace(/\D/g, '');
+    if (d.length === 5) return { grade: +d[0], cls: +d.slice(1, 3), num: +d.slice(3) };
+    if (d.length === 4) return { grade: +d[0], cls: +d[1], num: +d.slice(2) };
+    return null;
+  }
+
   /**
    * 부서별 양식 통합문서(XLSX.read 결과)에서 활동 내용을 읽는다.
-   * 반환: { entries:[{num,name,grade,cls,areaRaw,area,text,sheet}], warnings:[string] }
+   * 양식이 달라도 머리글(학년·반·번호·이름·영역·내용)을 이름으로 찾는다. 열 순서·위치는 상관없다.
+   * opts.fileName: 영역 칸이 없을 때 파일 이름에서 영역을 추정하는 데 쓴다.
+   * 반환: { entries:[{num,name,grade,cls,areaRaw,area,inferred,text,sheet,row}], warnings:[string], skipped:[번호 없는 행], notes:[string] }
    */
-  function parseActivityWorkbook(wb, XLSX) {
+  function parseActivityWorkbook(wb, XLSX, opts) {
+    const fileName = (opts && opts.fileName) || '';
     const entries = [];
     const warnings = [];
+    const notes = [];
+    const skipped = []; // 번호가 없어 학생에 연결하지 못한 행
     for (const sheetName of wb.SheetNames) {
       const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '', raw: true });
+      // 머리글 행: 번호(또는 학번)와 이름 머리글이 함께 있는 첫 행
       let h = -1;
-      for (let i = 0; i < Math.min(aoa.length, 30); i++) {
+      for (let i = 0; i < Math.min(aoa.length, 40); i++) {
         const cells = aoa[i].map(clean);
-        if (cells.includes('번호') && cells.some((c) => c.includes('기재내용'))) { h = i; break; }
+        if ((cells.some(H_NUM) || cells.some(H_SID)) && cells.some(H_NAME)) { h = i; break; }
       }
-      if (h < 0) { warnings.push(`'${sheetName}' 시트: 양식(번호/기재내용 머리글)을 찾지 못해 건너뜀`); continue; }
+      if (h < 0) {
+        if (aoa.some((r) => r.some((c) => String(c).trim()))) warnings.push(`'${sheetName}' 시트: 머리글(번호·이름)을 찾지 못해 읽지 못함`);
+        continue;
+      }
       const head = aoa[h].map(clean);
-      const col = (pred) => head.findIndex(pred);
-      const cNum = col((c) => c === '번호');
-      const cName = col((c) => c === '이름' || c === '성명');
-      const cGrade = col((c) => c.includes('학년'));
-      const cCls = col((c) => c === '반');
-      const cArea = col((c) => c.includes('기재영역'));
-      const cText = col((c) => c.includes('기재내용'));
+      const find = (pred) => head.findIndex(pred);
+      const cNum = find(H_NUM), cSid = find(H_SID), cName = find(H_NAME);
+      const cGrade = find(H_GRADE), cCls = find(H_CLS);
+      const cArea = find(H_AREA);
+      const idCols = new Set([cNum, cSid, cName, cGrade, cCls, cArea].filter((x) => x >= 0));
+      const data = aoa.slice(h + 1);
+      // 내용 열: 머리글이 내용스러운 열 중 글이 가장 많은 열. 없으면 글이 가장 많은 열
+      const total = (c) => data.reduce((n, r) => n + String(r[c] == null ? '' : r[c]).trim().length, 0);
+      const cols = head.map((_, c) => c).filter((c) => !idCols.has(c));
+      let cands = cols.filter((c) => H_TEXT(head[c]));
+      if (!cands.length) cands = cols;
+      cands = cands.filter((c) => total(c) > 0).sort((a, b) => total(b) - total(a));
+      if (!cands.length) continue; // 내용이 하나도 없는 시트(빈 양식)는 정상. 파일 전체가 비면 화면에서 따로 알린다
+      const cText = cands[0];
+      const others = cands.slice(1).filter((c) => H_TEXT(head[c]) && total(c) > 0);
+      if (others.length) warnings.push(`'${sheetName}' 시트: 내용 열이 여러 개입니다. '${aoa[h][cText]}' 열만 읽었고, 읽지 않은 열: ${others.map((c) => `'${aoa[h][c]}'`).join(', ')}`);
+      const textHead = head[cText];
+
+      let inferredN = 0, inferredArea = '';
       for (let r = h + 1; r < aoa.length; r++) {
         const row = aoa[r];
         const text = String(row[cText] == null ? '' : row[cText]).replace(/\r\n?/g, '\n').trim();
         if (!text) continue;
-        const n = num(row[cNum]);
-        if (n == null) { warnings.push(`'${sheetName}' 시트 ${r + 1}행: 번호가 없어 건너뜀`); continue; }
+        let n = cNum >= 0 ? num(row[cNum]) : null;
+        let grade = cGrade >= 0 ? num(row[cGrade]) : null;
+        let cls = cCls >= 0 ? num(row[cCls]) : null;
+        if (cSid >= 0) {
+          const sid = splitStudentId(row[cSid]);
+          if (sid) { if (n == null) n = sid.num; if (grade == null) grade = sid.grade; if (cls == null) cls = sid.cls; }
+        }
+        const name = cName >= 0 ? String(row[cName]).trim() : '';
         const areaRaw = cArea >= 0 ? String(row[cArea]).trim() : '';
-        entries.push({
-          num: n,
-          name: cName >= 0 ? String(row[cName]).trim() : '',
-          grade: cGrade >= 0 ? num(row[cGrade]) : null,
-          cls: cCls >= 0 ? num(row[cCls]) : null,
-          areaRaw,
-          area: normalizeArea(areaRaw),
-          text,
-          sheet: sheetName,
-        });
+        let area = normalizeArea(areaRaw);
+        let inferred = false;
+        if (!area) {
+          // 영역 칸이 없거나 알 수 없을 때: 내용 열 머리글 → 시트 이름 → 파일 이름 순으로 추정
+          const guess = normalizeArea(textHead) || normalizeArea(sheetName) || normalizeArea(fileName);
+          if (guess && !areaRaw) { area = guess; inferred = true; inferredN++; inferredArea = guess; }
+        }
+        if (n == null) {
+          skipped.push({ sheet: sheetName, row: r + 1, name, grade, cls, areaRaw, area, text });
+          continue;
+        }
+        entries.push({ num: n, name, grade, cls, areaRaw, area, inferred, text, sheet: sheetName, row: r + 1 });
       }
+      if (inferredN) notes.push(`'${sheetName}' 시트: 영역 칸이 없어 이름에서 '${inferredArea}'(으)로 분류함 (${inferredN}건)`);
     }
-    return { entries, warnings };
+    return { entries, warnings, skipped, notes };
   }
 
   /** 학급 키: 학년·반이 모두 비어 있으면 '' */
@@ -152,14 +199,8 @@
     return xml.replace(rowRe, () => `${rm[1]}>${newInner}</row>`);
   }
 
-  /**
-   * 양식(templateBuf)에 내용을 채워 새 xlsx 바이트를 돌려준다.
-   * data = { areas:{자율:{1:'...'}, ...}, names:{1:'홍길동'}, status:{자율:{1:'활동명, ...'}, 진로:{...}} }
-   * 반환: { bytes:Uint8Array, warnings:[string] }
-   */
-  async function exportWorkbook(JSZip, templateBuf, data) {
-    const zip = await JSZip.loadAsync(templateBuf);
-    const warnings = [];
+  /** 통합문서 zip에서 시트 이름·파일 경로 목록 */
+  async function listSheets(zip) {
     const wbXml = await zip.file('xl/workbook.xml').async('string');
     const relXml = await zip.file('xl/_rels/workbook.xml.rels').async('string');
     const rels = {};
@@ -177,6 +218,30 @@
       p = p.startsWith('/') ? p.slice(1) : 'xl/' + p;
       sheets.push({ name: xmlUnesc(name[1]), path: p });
     }
+    return { sheets, wbXml };
+  }
+
+  /** 양식에서 영역별로 채울 수 있는 학생 번호 목록: { 자율:[1..26], 진로:[...] } */
+  async function templateNumbers(JSZip, templateBuf) {
+    const zip = await JSZip.loadAsync(templateBuf);
+    const { sheets } = await listSheets(zip);
+    const out = {};
+    for (const a of AREAS) {
+      const sh = sheets.find((s) => a.tab.test(s.name));
+      out[a.key] = sh ? Object.keys(rowsByNumber(await zip.file(sh.path).async('string'))).map(Number).sort((x, y) => x - y) : [];
+    }
+    return out;
+  }
+
+  /**
+   * 양식(templateBuf)에 내용을 채워 새 xlsx 바이트를 돌려준다.
+   * data = { areas:{자율:{1:'...'}, ...}, names:{1:'홍길동'}, status:{자율:{1:'활동명, ...'}, 진로:{...}} }
+   * 반환: { bytes:Uint8Array, warnings:[string] }
+   */
+  async function exportWorkbook(JSZip, templateBuf, data) {
+    const zip = await JSZip.loadAsync(templateBuf);
+    const warnings = [];
+    const { sheets, wbXml } = await listSheets(zip);
 
     const names = data.names || {};
     const fill = async (sheet, writes) => {
@@ -233,5 +298,5 @@
     return { bytes, warnings };
   }
 
-  return { AREAS, normalizeArea, neisBytes, suspectChars, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, rowsByNumber, setCell };
+  return { AREAS, normalizeArea, neisBytes, suspectChars, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, rowsByNumber, setCell };
 });
