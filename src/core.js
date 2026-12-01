@@ -30,13 +30,32 @@
     return n;
   }
 
-  /** 나이스로 옮길 때 깨질 수 있는 문자(한글·한자·ASCII 이외) 목록 */
+  // 한글·한자·ASCII 이외의 문자는 나이스로 옮길 때 깨질 수 있다
+  const SUSPECT = /[^\u0000-\u007F가-힣ㄱ-ㆎ一-鿿]/;
+
+  /** 나이스로 옮길 때 깨질 수 있는 문자 목록 */
   function suspectChars(str) {
     const found = new Set();
-    for (const ch of String(str == null ? '' : str)) {
-      if (/[^\u0000-\u007F가-힣ㄱ-ㆎ一-鿿]/.test(ch)) found.add(ch);
-    }
+    for (const ch of String(str == null ? '' : str)) if (SUSPECT.test(ch)) found.add(ch);
     return [...found];
+  }
+
+  /**
+   * 글을 '문제 표시' 단위로 나눈다. 화면에서 빨간색으로 강조하는 데 쓴다.
+   * startBytes: 이 글 앞에 이미 쓴 바이트(합쳐진 글에서의 위치), limit: 기준 바이트
+   * 반환: [{ t:글, sus:깨질 수 있는 문자인가, over:기준 바이트를 넘은 구간인가 }] (같은 종류는 이어 붙임)
+   */
+  function markSegments(text, startBytes, limit) {
+    const segs = [];
+    let b = startBytes || 0;
+    for (const ch of String(text == null ? '' : text)) {
+      b += ch === '\r' ? 0 : ch === '\n' ? 2 : ch.codePointAt(0) > 127 ? 3 : 1;
+      const sus = SUSPECT.test(ch), over = !!limit && b > limit;
+      const last = segs[segs.length - 1];
+      if (last && last.sus === sus && last.over === over) last.t += ch;
+      else segs.push({ t: ch, sus, over });
+    }
+    return segs;
   }
 
   const num = (v) => {
@@ -348,5 +367,5 @@
     return { bytes, warnings };
   }
 
-  return { AREAS, normalizeArea, neisBytes, suspectChars, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, rowsByNumber, setCell };
+  return { AREAS, normalizeArea, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, rowsByNumber, setCell };
 });

@@ -18,6 +18,17 @@ ok(Core.neisBytes('가\r\n나') === 8, 'CRLF도 2바이트');
 ok(Core.suspectChars('“안녕”·a').join('') === '“”·', '깨질 수 있는 특수문자 탐지');
 ok(Core.suspectChars('안녕 abc 漢字').length === 0, '한글·영문·한자는 정상');
 
+// 1-2) 문제 구간 표시(빨간 강조용)
+{
+  const seg = Core.markSegments('가나“다”라', 0, 0);
+  ok(seg.map((x) => x.t).join('') === '가나“다”라', '조각을 이어 붙이면 원문과 같음');
+  ok(seg.filter((x) => x.sus).map((x) => x.t).join('') === '“”', '깨질 수 있는 문자만 sus로 표시');
+  const ov = Core.markSegments('가나다라', 0, 7); // 가나(6) 다(9>7) → 다라가 초과
+  ok(ov.filter((x) => x.over).map((x) => x.t).join('') === '다라', '기준 바이트를 넘는 글자부터 over로 표시');
+  const off = Core.markSegments('가나', 6, 7); // 앞에서 6바이트 썼으면 첫 글자부터 초과
+  ok(off.every((x) => x.over), '앞 글 길이(startBytes)를 반영해 초과 구간 계산');
+}
+
 // 2) 부서별 양식 읽기 (실제 양식에 값 채워서)
 const deptWb = XLSX.readFile(path.join(root, '부서별 양식.xlsx'));
 const put = (sheet, r, vals) => { // r: 1-based 행

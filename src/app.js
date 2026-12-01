@@ -2,7 +2,7 @@
  * 원칙: 읽어 들인 내용은 어떤 경우에도 조용히 사라지지 않는다. 무시·제외·내보내지 못하는 내용은 모두 화면에 남긴다. */
 (function () {
   'use strict';
-  const { AREAS, neisBytes, suspectChars, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers } = Core;
+  const { AREAS, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers } = Core;
   const OVERVIEW = '학생별';
   const DEFAULT_ROSTER = Array.from({ length: 25 }, (_, i) => i + 1);
 
@@ -44,11 +44,11 @@
   // ---- 아이소메트릭 도형(블록·큐브·파이프) ----
   const svgNS = 'http://www.w3.org/2000/svg';
   const PAL = {
-    yellow: { t: '#FDFD96', l: '#ecea78', r: '#d3cf55' },
-    pink:   { t: '#FFD3DA', l: '#FFB6C1', r: '#ee93a5' },
-    mint:   { t: '#eeffee', l: '#c6f0d0', r: '#a2dbb2' },
-    blue:   { t: '#e6f3ff', l: '#bfdaf3', r: '#98c0e3' },
-    white:  { t: '#ffffff', l: '#eaf3fb', r: '#d2e2f0' },
+    yellow: { t: '#F1EEC8', l: '#DEDAA9', r: '#C8C390' },
+    pink:   { t: '#F2E3E6', l: '#E4C4C9', r: '#CFA3AB' },
+    mint:   { t: '#EFF2F0', l: '#D5DDD8', r: '#BAC7BF' },
+    blue:   { t: '#EEF1F4', l: '#CFD7DF', r: '#B4C0CB' },
+    white:  { t: '#ffffff', l: '#ECEFF2', r: '#D5DBE0' },
   };
   /** (x0,y0)=윗면 뒤쪽 꼭짓점, w·d=가로·세로, H=높이. 왼쪽·오른쪽·윗면 순으로 그린다. */
   function isoBox(x0, y0, w, d, H, c) {
@@ -123,7 +123,7 @@
         const add = (level, kind, msg, details) => info[n].issues.push({ level, kind, area: a.key, msg: `${a.key}: ${msg}`, details });
         if (bytes > limit) add('err', 'over', `${bytes - limit}바이트 초과`);
         if (text && !rosterSet[a.key].has(n)) add('err', 'noRow', `양식에 ${n}번 행이 없어 이 칸은 내보내지 않음`);
-        if (suspectChars(text).length) add('warn', 'sus', `나이스에서 깨질 수 있는 문자 ${suspectChars(text).join(' ')}`);
+        if (suspectChars(text).length) add('err', 'sus', `나이스에서 깨질 수 있는 문자 ${suspectChars(text).join(' ')} → 고쳐 주세요`);
         const off = real.filter((e) => !e.on).length;
         if (off) add('warn', 'off', `제외한 활동 ${off}건 (내보내지 않음)`);
         const seen = new Map();
@@ -426,7 +426,8 @@
     } else {
       parts.push(h('label', {}, '기준 바이트',
         h('input', { type: 'number', min: 100, step: 50, value: state.limits[state.tab], onchange: (ev) => { state.limits[state.tab] = Math.max(1, +ev.target.value || 1500); render(); } })));
-      parts.push(h('span', {}, '⠿ 를 끌어 순서를 바꾸고, 체크를 풀면 합치기에서 빠집니다(학생별 탭에 표시됨). 글은 바로 고칠 수 있습니다.'));
+      parts.push(h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:#fbd5d2;border-bottom:3px double #C62828' }), '깨질 수 있는 문자'), h('span', {}, h('i', { style: 'background:#C62828' }), '기준 바이트 초과')));
+      parts.push(h('span', {}, '⠿ 를 끌어 순서를 바꾸고, 체크를 풀면 합치기에서 빠집니다. 글은 바로 고칠 수 있습니다.'));
     }
     $('bar').replaceChildren(...parts);
   }
@@ -460,7 +461,7 @@
           : h('span', { class: 'badge ' + i.level }, i.msg))
         : [h('span', { class: 'badge ok' }, '이상 없음')];
       rows.push(h('div', { class: 'orow' + (s.err ? ' has-err' : '') },
-        h('div', { class: 'who' }, h('b', {}, `${n}번`), h('span', {}, s.name || '이름 없음')), ...cells, h('div', {}, issueEls)));
+        h('div', { class: 'who' }, h('b', {}, `${n}번`), h('span', { class: s.issues.some((i) => i.kind === 'name') ? 'bad' : '' }, s.name || '이름 없음')), ...cells, h('div', {}, issueEls)));
     }
     if (!shown) rows.push(h('div', { class: 'orow' }, h('span', { class: 'badge ok' }, '점검이 필요한 학생이 없습니다.')));
     return h('div', { class: 'ov block' }, rows);
@@ -471,7 +472,10 @@
     const list = cellEntries(area, num);
     const limit = state.limits[area];
     const sum = h('div', { class: 'sum' });
+    const paints = []; // 이 학생 카드들의 빨간 표시를 함께 다시 그린다(앞 글이 바뀌면 뒤 글의 초과 구간도 달라짐)
+    const conflict = A.info[num].issues.some((i) => i.kind === 'name');
     const refresh = () => {
+      paints.forEach((fn) => fn());
       const text = textOf(list); const bytes = neisBytes(text); const rest = limit - bytes;
       const sus = suspectChars(text);
       const pct = Math.min(100, (bytes / limit) * 100);
@@ -480,7 +484,7 @@
         h('div', { class: 'big' }, `${bytes.toLocaleString()}`, h('small', {}, ` / ${limit.toLocaleString()}`)),
         h('div', { class: 'meter' }, h('i', { class: rest < 0 ? 'bad' : rest < limit * 0.05 ? 'warn' : '', style: `width:${pct}%` })),
         h('div', { class: 'st' + (rest < 0 ? ' bad' : '') }, text ? (rest < 0 ? `${-rest}바이트 초과 (한글 약 ${Math.ceil(-rest / 3)}자 줄이기)` : `${rest}바이트 남음 (한글 약 ${Math.floor(rest / 3)}자)`) : '내용 없음'),
-        sus.length ? h('div', { class: 'badges' }, h('span', { class: 'badge warn' }, `⚠ 깨질 수 있는 문자 ${sus.join(' ')}`)) : null,
+        sus.length ? h('div', { class: 'badges' }, h('span', { class: 'badge err' }, `⚠ 깨질 수 있는 문자 ${sus.join(' ')} → 빨간 글자를 고쳐 주세요`)) : null,
         text ? h('button', { onclick: async (ev) => { await navigator.clipboard.writeText(text).catch(() => {}); ev.target.textContent = '복사됨 ✓'; setTimeout(() => (ev.target.textContent = '내용 복사'), 1200); } }, '내용 복사') : null].filter(Boolean));
       renderFooter();
     };
@@ -488,34 +492,58 @@
     // 이 학생·영역의 구조적 문제(바이트·특수문자는 오른쪽에서 실시간 표시)
     const issues = A.info[num].issues.filter((i) => (i.area === area || i.area == null) && i.kind !== 'over' && i.kind !== 'sus');
     const acts = h('div', { class: 'acts' },
-      list.length ? list.map((e) => card(e, refresh)) : h('div', { class: 'empty' }, '활동 없음'),
+      list.length ? list.map((e) => card(e, refresh, { list, limit, conflict, paints })) : h('div', { class: 'empty' }, '활동 없음'),
       issues.length ? h('div', {}, issues.map((i) => h('span', { class: 'badge ' + i.level, title: (i.details || []).join('\n') }, i.msg))) : null,
       h('button', { class: 'add', onclick: () => { state.entries.push({ id: ++state.seq, srcId: null, num, name: '', ck: state.cls, area, text: '', on: true, sheet: '', row: 0 }); render(); } }, '+ 직접 입력'));
 
     const row = h('div', { class: 'stu block', id: 'stu-' + num },
-      h('div', { class: 'who' }, h('div', { class: 'num' }, `${num}번`), h('span', {}, nameOf(num) || '이름 없음')),
+      h('div', { class: 'who' }, h('div', { class: 'num' }, `${num}번`), h('span', { class: conflict ? 'bad' : '' }, nameOf(num) || '이름 없음'), conflict ? h('span', { class: 'badge err' }, '이름 다름') : null),
       acts, sum);
     refresh();
     return row;
   }
 
-  function card(e, refresh) {
-    const ta = h('textarea', { rows: Math.min(8, Math.max(2, Math.ceil(e.text.length / 38))), spellcheck: 'false' });
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  /** 이 카드 글이 합쳐진 글에서 시작하는 바이트 위치(앞에 오는 포함된 글 + 줄바꿈 2바이트씩) */
+  function startBytesOf(e, list) {
+    let b = 0;
+    for (const x of list) {
+      if (x === e) break;
+      if (x.on && x.text.trim()) b += neisBytes(x.text.trim()) + 2;
+    }
+    return b;
+  }
+
+  function card(e, refresh, ctx) {
+    const ta = h('textarea', { rows: 2, spellcheck: 'false' });
     ta.value = e.text;
+    const back = h('div', { class: 'ta-back', 'aria-hidden': 'true' });
     const by = h('span', { class: 'by' });
-    const setBy = () => { by.textContent = `${neisBytes(e.text)}바이트`; };
-    setBy();
-    ta.addEventListener('input', () => { e.text = ta.value; setBy(); refresh(); });
+    const nameTag = e.name && ctx.conflict ? h('span', { class: 'tag bad', title: '이 파일에 적힌 이름이 같은 번호의 다른 파일과 다릅니다' }, `이름 다름: ${e.name}`) : null;
+    const autosize = () => { ta.style.height = 'auto'; ta.style.height = Math.max(60, ta.scrollHeight + 3) + 'px'; };
+    // 문제 글자를 빨간색으로: 깨질 수 있는 문자(진한 빨강 밑줄), 기준 바이트를 넘는 구간(더 진한 빨강)
+    const paint = () => {
+      by.textContent = `${neisBytes(e.text)}바이트`;
+      const segs = e.on ? markSegments(e.text, startBytesOf(e, ctx.list), ctx.limit) : [{ t: e.text, sus: false, over: false }];
+      back.innerHTML = segs.map((g) => (g.sus || g.over ? `<mark class="${g.over ? 'over' : 'sus'}">${esc(g.t)}</mark>` : esc(g.t))).join('') + '​';
+      const bad = segs.some((g) => g.sus || g.over);
+      el.classList.toggle('flag', bad || !!nameTag);
+    };
+    ta.addEventListener('input', () => { e.text = ta.value; autosize(); refresh(); });
+    ctx.paints.push(paint);
     const el = h('div', { class: 'card' + (e.on ? '' : ' off'), 'data-id': e.id },
       h('div', { class: 'top' },
         h('span', { class: 'grip', title: '끌어서 순서 바꾸기', onmousedown: () => { el.draggable = true; } }, '⠿'),
         h('input', { type: 'checkbox', checked: e.on, title: '합치기에 포함', 'aria-label': '합치기에 포함', onchange: (ev) => { e.on = ev.target.checked; el.classList.toggle('off', !e.on); refresh(); } }),
         h('span', { class: 'tag' }, srcLabel(e.srcId)),
+        nameTag,
         e.row ? h('span', {}, `${e.sheet} ${e.row}행`) : null,
         pills(AREA_KEYS, e.area, (v) => { if (v !== e.area) { e.area = v; render(); } }),
         e.srcId == null ? h('button', { class: 'x', title: '삭제', onclick: () => { state.entries = state.entries.filter((x) => x !== e); render(); } }, '✕') : null,
         by),
-      ta);
+      h('div', { class: 'ta-wrap' }, back, ta));
+    requestAnimationFrame(() => { autosize(); paint(); }); // 화면에 붙은 뒤 높이를 맞춘다
+    paint();
     el.addEventListener('dragstart', (ev) => { ev.dataTransfer.setData('text/x-card', String(e.id)); ev.dataTransfer.effectAllowed = 'move'; });
     el.addEventListener('dragend', () => { el.draggable = false; });
     el.addEventListener('dragover', (ev) => { if (ev.dataTransfer.types.includes('text/x-card')) { ev.preventDefault(); el.classList.add('dragover'); } });
@@ -541,7 +569,7 @@
     const sorted = state.entries.filter((e) => inClass(e) && e.on && e.text.trim()).length;
     const cl = state.cls ? `${state.cls.replace('-', '학년 ')}반 · ` : '';
     $('msg').textContent = `${cl}파일 ${state.sources.length}개 · 내보낼 활동 ${sorted}건` + (a.err ? ` · 오류 ${a.err}` : '') + (a.warn ? ` · 확인 ${a.warn}` : '') + (!a.err && !a.warn ? ' · 이상 없음' : '');
-    $('msg').style.color = a.err ? 'var(--pink-ink)' : '';
+    $('msg').style.color = a.err ? 'var(--bad)' : '';
     btn.disabled = !sorted;
   }
 
@@ -552,7 +580,7 @@
       for (const n of a.nums) for (const i of a.info[n].issues) if (i.level === 'err') lines.push(`${n}번 ${a.info[n].name || ''} - ${i.msg}`);
       for (const g of a.unattached) lines.push(`연결 못한 행 - ${g.detail}`);
       state.fileIssues.filter((i) => i.level === 'err').forEach((i) => lines.push(i.msg));
-      if (!confirm(`내용이 빠지거나 기준을 넘는 곳이 ${a.err}건 있습니다.\n\n${lines.slice(0, 8).join('\n')}${lines.length > 8 ? `\n… 외 ${lines.length - 8}건` : ''}\n\n그래도 내보낼까요? (취소하면 '학생별' 탭에서 확인할 수 있습니다)`)) { state.tab = OVERVIEW; state.onlyIssues = true; render(); return; }
+      if (!confirm(`고쳐야 하는 곳(내용이 빠지거나, 기준을 넘거나, 깨질 문자)이 ${a.err}건 있습니다.\n\n${lines.slice(0, 8).join('\n')}${lines.length > 8 ? `\n… 외 ${lines.length - 8}건` : ''}\n\n그래도 내보낼까요? (취소하면 '학생별' 탭에서 확인할 수 있습니다)`)) { state.tab = OVERVIEW; state.onlyIssues = true; render(); return; }
     }
     const data = { areas: {}, names: {}, status: {} };
     for (const num of a.nums) { const n = nameOf(num); if (n) data.names[num] = n; }
@@ -579,6 +607,23 @@
     } catch (err) {
       alert('내보내지 못했습니다: ' + err.message + '\n양식 파일이 올바른지 확인해 주세요.');
     }
+  }
+
+  // ---------- 부서별 양식 내려받기 ----------
+  function download(name, b64) {
+    const url = URL.createObjectURL(new Blob([b64ToBuf(b64)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+  function buildForms() {
+    const forms = window.DEPT_FORMS || [];
+    if (!forms.length) return;
+    const [main, ...others] = forms; // 첫 번째가 기본(부서별 양식)
+    $('forms').replaceChildren(
+      h('span', {}, '부서에 보낼 양식이 필요하세요?'),
+      h('button', { type: 'button', class: 'dl', title: main.name, onclick: () => download(main.name, main.b64) }, '⬇ 부서별 양식 내려받기'),
+      others.length ? h('span', {}, '다른 양식') : null,
+      ...others.map((f) => h('button', { type: 'button', class: 'dl', title: f.name, onclick: () => download(f.name, f.b64) }, `⬇ ${f.label}`)));
   }
 
   // ---------- 드래그앤드롭 / 파일 선택 ----------
@@ -621,6 +666,7 @@
   });
 
   buildScene();
+  buildForms();
   $('dropIcon').replaceChildren(cube('blue', 58));
   document.querySelectorAll('.step').forEach((el) => el.prepend(stepBadge(el.dataset.n)));
   render();
