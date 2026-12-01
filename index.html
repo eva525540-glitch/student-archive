@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>생기부 취합기</title>
+<style>
+  :root {
+    --bg:#f4f5f7; --card:#fff; --ink:#1f2937; --sub:#6b7280; --line:#e5e7eb;
+    --pri:#2563eb; --pri-bg:#eff6ff; --ok:#059669; --warn:#d97706; --bad:#dc2626; --bad-bg:#fef2f2;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  header p { margin:0; color:var(--sub); font-size:13px; }
+  main { max-width:1200px; margin:0 auto; padding:20px 24px 110px; }
+  #drop { border:2px dashed #9ca3af; border-radius:12px; background:var(--card); padding:26px; text-align:center; color:var(--sub); cursor:pointer; transition:.15s; }
+  #drop strong { color:var(--ink); font-size:17px; display:block; margin-bottom:4px; }
+  #drop.over, body.dragging #drop { border-color:var(--pri); background:var(--pri-bg); color:var(--pri); }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .sources { margin:14px 0; display:flex; flex-direction:column; gap:6px; }
+  .src { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .src .fn { color:var(--sub); font-size:12px; flex:1 1 200px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .src input { font:inherit; padding:3px 8px; border:1px solid var(--line); border-radius:6px; width:200px; }
+  .src .cnt { font-size:12px; color:var(--sub); }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--card); border-radius:8px; padding:5px 12px; color:var(--ink); }
+  button:hover { border-color:#9ca3af; }
+  button.pri { background:var(--pri); border-color:var(--pri); color:#fff; font-weight:600; padding:9px 22px; }
+  button.pri:disabled { background:#9ca3af; border-color:#9ca3af; cursor:not-allowed; }
+  button.x { padding:2px 8px; color:var(--sub); }
+  .tabs { display:flex; gap:4px; margin:18px 0 0; border-bottom:2px solid var(--line); flex-wrap:wrap; }
+  .tab { border:0; background:none; border-radius:8px 8px 0 0; padding:9px 18px; font-weight:600; color:var(--sub); margin-bottom:-2px; border-bottom:2px solid transparent; }
+  .tab.on { color:var(--pri); border-bottom-color:var(--pri); background:var(--pri-bg); }
+  .tab .n { font-weight:400; font-size:12px; margin-left:4px; }
+  .bar { display:flex; gap:14px; align-items:center; padding:10px 0; flex-wrap:wrap; color:var(--sub); font-size:13px; }
+  .bar label { display:flex; gap:6px; align-items:center; }
+  .bar input[type=number], .bar select { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; width:84px; }
+  .bar select { width:auto; }
+  .stu { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:10px; display:grid; grid-template-columns:96px 1fr 210px; }
+  .stu > div { padding:12px; }
+  .who { border-right:1px solid var(--line); }
+  .who b { font-size:18px; }
+  .who span { display:block; color:var(--sub); font-size:13px; }
+  .acts { display:flex; flex-direction:column; gap:8px; min-width:0; }
+  .card { border:1px solid var(--line); border-radius:8px; background:#fafafa; padding:6px 8px 8px; }
+  .card.off { opacity:.5; }
+  .card.dragover { border-color:var(--pri); background:var(--pri-bg); }
+  .card .top { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--sub); margin-bottom:4px; }
+  .card .grip { cursor:grab; user-select:none; font-size:16px; line-height:1; }
+  .card .tag { background:#e5e7eb; border-radius:99px; padding:0 8px; color:#374151; }
+  .card .by { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .card select { font:inherit; font-size:12px; padding:1px 4px; border:1px solid var(--line); border-radius:6px; }
+  textarea { width:100%; font:inherit; line-height:1.55; padding:6px 8px; border:1px solid var(--line); border-radius:6px; resize:vertical; min-height:56px; background:#fff; }
+  textarea:focus { outline:2px solid var(--pri); border-color:transparent; }
+  .empty { color:var(--sub); font-size:13px; }
+  .add { align-self:flex-start; font-size:12px; padding:2px 10px; color:var(--sub); }
+  .sum { border-left:1px solid var(--line); }
+  .sum .big { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .meter { height:8px; background:#e5e7eb; border-radius:99px; overflow:hidden; margin:6px 0; }
+  .meter i { display:block; height:100%; background:var(--ok); }
+  .meter i.warn { background:var(--warn); } .meter i.bad { background:var(--bad); }
+  .sum .st { font-size:13px; color:var(--sub); }
+  .sum .st.bad { color:var(--bad); font-weight:700; }
+  .sum .sus { margin-top:6px; font-size:12px; color:var(--warn); }
+  .sum button { margin-top:8px; font-size:12px; padding:2px 10px; }
+  .sum.over { background:var(--bad-bg); }
+  .notes { margin:14px 0; padding:10px 14px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; font-size:13px; }
+  .notes ul { margin:4px 0 0 18px; padding:0; }
+  footer { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 24px; display:flex; gap:14px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
+  footer .msg { margin-right:auto; color:var(--sub); font-size:13px; }
+  .hint { color:var(--sub); font-size:13px; margin-top:6px; }
+  @media (max-width:760px){ .stu { grid-template-columns:1fr; } .who,.sum{ border:0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>생기부 취합기</h1>
+  <p>부서별 양식을 끌어다 놓으면 학생별로 모아 '생기부 입력용(바이트 계산)' 양식에 채워 줍니다. 모든 처리는 이 컴퓨터 안에서만 이루어집니다.</p>
+</header>
+<main>
+  <div id="drop" tabindex="0">
+    <strong>부서별 양식(.xlsx)을 여기로 끌어다 놓으세요</strong>
+    여러 파일을 한꺼번에 놓아도 됩니다 · 또는 클릭해서 파일 선택
+    <input id="file" type="file" accept=".xlsx,.xls,.csv" multiple hidden>
+  </div>
+  <div id="sources" class="sources"></div>
+  <div id="notes"></div>
+  <div id="work" hidden>
+    <div class="tabs" id="tabs"></div>
+    <div class="bar" id="bar"></div>
+    <div id="list"></div>
+  </div>
+</main>
+<footer>
+  <span class="msg" id="msg">아직 불러온 파일이 없습니다.</span>
+  <button id="tplBtn" title="학교에서 쓰는 다른 양식으로 바꾸고 싶을 때">양식 바꾸기</button>
+  <input id="tplFile" type="file" accept=".xlsx" hidden>
+  <button class="pri" id="export" disabled>양식에 채워서 내보내기 (.xlsx)</button>
+</footer>
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="src/template.js"></script>
+<script src="src/core.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
