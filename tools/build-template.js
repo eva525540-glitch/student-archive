@@ -12,8 +12,8 @@ fs.writeFileSync(
   `// 자동 생성 파일 - tools/build-template.js\nwindow.TEMPLATE_NAME = ${JSON.stringify(tpl)};\nwindow.TEMPLATE_B64 = "${b64(tpl)}";\n`
 );
 
-// 내려받기용은 기본 '부서별 양식' 하나만 둔다(다른 부서 양식은 받으면 읽기만 한다)
-const forms = [{ name: '부서별 양식.xlsx', label: '부서별 양식' }].filter((f) => fs.existsSync(path.join(root, f.name)));
+// 내려받기용은 '부서별 양식(배포용)' 하나만 둔다(다른 부서 양식은 받으면 읽기만 한다)
+const forms = [{ name: '부서별 양식(배포용).xlsx', label: '부서별 양식' }].filter((f) => fs.existsSync(path.join(root, f.name)));
 fs.writeFileSync(
   path.join(root, 'src', 'dept-forms.js'),
   `// 자동 생성 파일 - tools/build-template.js\nwindow.DEPT_FORMS = ${JSON.stringify(forms.map((f) => ({ ...f, b64: b64(f.name) })))};\n`

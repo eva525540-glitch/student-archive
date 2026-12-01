@@ -123,6 +123,19 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(e3.length === 1 && e3[0].num === 4 && e3[0].area === null && e3[0].suggest === '' && e3[0].areaRaw === '', "양식3 '2': 영역을 알 수 없으면 미지정으로 남김(사라지지 않음)");
 }
 
+// 2-5) 내려받기용 배포 양식을 채워서 다시 읽기(배포한 양식이 우리 앱에서 읽히는지)
+{
+  const wb = XLSX.readFile(path.join(root, '부서별 양식(배포용).xlsx'));
+  ok(wb.SheetNames.length >= 2, `배포용 양식 시트 ${wb.SheetNames.length}개`);
+  wb.SheetNames.forEach((n, i) => {
+    const ws = wb.Sheets[n];
+    Object.assign(ws, { B4: { t: 'n', v: 3 }, C4: { t: 'n', v: 2 }, D4: { t: 'n', v: i + 1 }, E4: { t: 's', v: '배포자' + (i + 1) }, F4: { t: 's', v: i ? '자율' : '진로' }, G4: { t: 's', v: '배포용 양식에서 읽은 문장 ' + (i + 1) } });
+  });
+  const r = Core.parseActivityWorkbook(XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' }), XLSX, { fileName: '부서별 양식(배포용).xlsx' });
+  ok(r.entries.length === wb.SheetNames.length && r.warnings.length === 0 && r.skipped.length === 0, '배포용 양식을 채우면 시트마다 한 건씩 정확히 읽힘');
+  ok(r.entries.every((e) => e.area && e.grade === 3 && e.cls === 2), '학년·반·영역까지 읽힘(영역 선택창이 뜨지 않음)');
+}
+
 // 3) 양식에 채워서 내보내기
 (async () => {
   const tpl = fs.readFileSync(path.join(root, '생기부 입력용(바이트 계산).xlsx'));
