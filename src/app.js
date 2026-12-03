@@ -13,6 +13,7 @@
     fileIssues: [],   // {level:'err'|'warn', file, srcId, msg}
     exportNotes: [],
     nameChoice: {},   // '학급|번호' → 사용자가 확정한 이름
+    nameOpen: {},     // 확정한 뒤 '다시 선택'으로 선택창을 다시 연 학생
     roster: Object.fromEntries(AREAS.map((a) => [a.key, DEFAULT_ROSTER])),
     tab: OVERVIEW,
     onlyIssues: false,
@@ -471,15 +472,21 @@
     const key = nameKey(num);
     const chosen = state.nameChoice[key] || '';
     if (cands.length < 2 && !chosen) return null;
-    const pick = (name) => { state.nameChoice[key] = name; render(); };
+    // 확정했으면 선택창은 숨기고 한 줄만 보여 준다. '다시 선택'을 누르면 선택창이 다시 열린다
+    if (chosen && !state.nameOpen[key]) {
+      return h('div', { class: 'namedone' },
+        h('span', {}, `✓ 이름 확정: `), h('b', {}, chosen),
+        h('button', { type: 'button', class: 'pillbtn', onclick: () => { state.nameOpen[key] = true; render(); } }, '다시 선택'));
+    }
+    const pick = (name) => { state.nameChoice[key] = name; delete state.nameOpen[key]; render(); };
     const input = h('input', { class: 'nf-in', placeholder: '다른 이름을 직접 입력', 'aria-label': '직접 입력할 이름', onkeydown: (ev) => { if (ev.key === 'Enter' && input.value.trim()) pick(input.value.trim()); } });
-    return h('div', { class: 'namefix' + (chosen ? ' done' : '') },
-      h('div', { class: 'nf-title' }, chosen ? `✓ 이름 확정: ${chosen}` : '이름이 서로 달라요. 어느 이름으로 넣을까요?'),
+    return h('div', { class: 'namefix' },
+      h('div', { class: 'nf-title' }, chosen ? `지금 확정된 이름: ${chosen} — 바꿀 이름을 고르세요` : '이름이 서로 달라요. 어느 이름으로 넣을까요?'),
       h('div', { class: 'nf-opts' }, cands.map((c) =>
         h('button', { type: 'button', class: 'nf-opt' + (chosen === c.name ? ' on' : ''), onclick: () => pick(c.name), title: `${c.n}건` },
           h('b', {}, c.name), h('small', {}, [...c.files].join(', '))))),
       h('div', { class: 'nf-custom' }, input, h('button', { type: 'button', class: 'pillbtn', onclick: () => { if (input.value.trim()) pick(input.value.trim()); } }, '이 이름으로'),
-        chosen ? h('button', { type: 'button', class: 'pillbtn', onclick: () => { delete state.nameChoice[key]; render(); } }, '다시 고르기') : null));
+        chosen ? h('button', { type: 'button', class: 'pillbtn', onclick: () => { delete state.nameOpen[key]; render(); } }, '닫기') : null));
   }
 
   function overview() {
