@@ -72,7 +72,7 @@
     s.innerHTML = inner; return s;
   }
   const cube = (key, size = 56) => svgEl(size, size, '0 0 60 60', isoBox(30, 6, 24, 24, 26, PAL[key]));
-  const stepBadge = (n) => svgEl(34, 34, '0 0 60 60', isoBox(30, 8, 22, 22, 22, PAL.yellow) + `<text x="30" y="40" text-anchor="middle" font-family="Varela Round,Quicksand,Malgun Gothic,sans-serif" font-weight="700" font-size="20" fill="#4d4600">${n}</text>`);
+  const stepBadge = (n) => svgEl(34, 34, '0 0 60 60', isoBox(30, 8, 22, 22, 22, PAL.yellow) + `<text x="30" y="40" text-anchor="middle" font-weight="700" font-size="20" fill="#4d4600">${n}</text>`);
 
   /** 헤더 도해: 파일 더미 → 파이프 → 점검 블록 → 파이프 → 양식 */
   function buildScene() {
