@@ -136,6 +136,50 @@ ok(Core.classKey(parsed.entries[0]) === '3-2', '학급 키 3-2');
   ok(r.entries.every((e) => e.area && e.grade === 3 && e.cls === 2), '학년·반·영역까지 읽힘(영역 선택창이 뜨지 않음)');
 }
 
+// 2-6) 임시저장 → 다시 불러오기
+{
+  const mk = () => ({ sources: [], entries: [], ignored: [], fileIssues: [], nameChoice: {}, limits: { 자율: 1500, 진로: 1500 }, seq: 0, cls: '' });
+  const a = mk();
+  a.sources.push({ id: 1, fileName: '진로부.xlsx', label: '진로 멘토링', assign: { 시트1: '진로' } });
+  a.sources.push({ id: 2, fileName: '다른반.xlsx', label: '다른 반', assign: {} });
+  const ent = (id, srcId, num, area, text, ck, extra) => ({ id, srcId, num, name: '학생' + num, ck, area, text, on: true, sheet: 'S', row: id, ...extra });
+  a.entries.push(ent(10, 1, 1, '진로', '첫째 활동', '3-2'), ent(11, 1, 1, '진로', '둘째 활동(고침)', '3-2', { on: false }), ent(12, 1, 2, '자율', '자율 활동', '3-2', { fromAssign: true }),
+                 ent(13, null, 1, '진로', '직접 입력한 글', '3-2'), ent(14, 2, 1, '진로', '다른 반 내용', '1-1'));
+  a.ignored.push({ id: 20, srcId: 1, kind: 'area', userChoice: true, sheet: 'S', row: 9, num: 3, name: '학생3', ck: '3-2', areaRaw: '넣지 않기로 함', text: '넣지 않음' });
+  a.nameChoice = { '3-2|1': '확정이름', '1-1|1': '다른반이름' };
+  a.limits = { 자율: 1500, 진로: 1200 };
+  a.fileIssues.push({ level: 'warn', file: '진로부.xlsx', srcId: 1, msg: '진로부.xlsx: 확인할 내용' });
+  const save = Core.makeSave(a, '3-2', '2026-12-03T00:00:00Z');
+  const json = JSON.stringify(save);
+  ok(save.entries.length === 4 && !save.entries.some((e) => e.ck === '1-1'), '저장에는 그 반(3-2)의 활동만 담김');
+  ok(Object.keys(save.nameChoice).join() === '3-2|1', '그 반에서 확정한 이름만 저장');
+  ok(save.sources.length === 1 && save.sources[0].fileName === '진로부.xlsx', '그 반에 쓰인 파일만 저장');
+
+  // 새 화면(빈 상태)에서 불러오기
+  const b = mk();
+  const r = Core.applySave(b, JSON.parse(json));
+  ok(r.cls === '3-2' && b.cls === '3-2' && b.entries.length === 4 && b.ignored.length === 1, '빈 화면에서 그대로 복원');
+  ok(b.entries.map((e) => e.text).join('|') === '첫째 활동|둘째 활동(고침)|자율 활동|직접 입력한 글', '활동 순서와 고친 글이 그대로');
+  ok(b.entries[1].on === false && b.entries[2].area === '자율' && b.entries[3].srcId === null, '체크 해제·영역·직접 입력 상태가 그대로');
+  ok(b.sources[0].label === '진로 멘토링' && b.sources[0].assign['시트1'] === '진로' && b.entries[0].srcId === b.sources[0].id, '파일 정보와 연결(srcId)이 다시 이어짐');
+  ok(b.nameChoice['3-2|1'] === '확정이름' && b.limits['진로'] === 1200, '확정한 이름·기준 바이트 복원');
+  ok(b.ignored[0].userChoice === true && b.fileIssues.length === 1 && b.fileIssues[0].srcId === b.sources[0].id, "'넣지 않기'로 정한 행과 안내 복원");
+  ok(new Set(b.entries.map((e) => e.id)).size === 4, '복원한 항목마다 새 id');
+
+  // 이미 다른 반이 열려 있는 화면에 불러오기: 다른 반은 그대로, 같은 반만 교체
+  const c = mk();
+  c.sources.push({ id: 5, fileName: '진로부.xlsx', label: '예전 이름', assign: {} });
+  c.seq = 5;
+  c.entries.push(ent(6, 5, 1, '자율', '오래된 3-2 내용', '3-2'), ent(7, null, 9, '진로', '1-1 반 내용', '1-1'));
+  Core.applySave(c, JSON.parse(json));
+  ok(c.entries.some((e) => e.text === '1-1 반 내용') && !c.entries.some((e) => e.text === '오래된 3-2 내용'), '다른 반은 그대로 두고 같은 반 내용만 저장한 내용으로 교체');
+  ok(c.sources.filter((s) => s.fileName === '진로부.xlsx').length === 1 && c.sources.find((s) => s.fileName === '진로부.xlsx').label === '진로 멘토링', '같은 파일 이름은 새로 만들지 않고 이어 씀');
+
+  let err = '';
+  try { Core.applySave(mk(), { app: '다른앱' }); } catch (e) { err = e.message; }
+  ok(err.includes('임시저장 파일이 아닙니다'), '임시저장 파일이 아니면 거부');
+}
+
 // 3) 양식에 채워서 내보내기
 (async () => {
   const tpl = fs.readFileSync(path.join(root, '생기부 입력용(바이트 계산).xlsx'));

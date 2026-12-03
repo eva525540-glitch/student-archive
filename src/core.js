@@ -206,6 +206,55 @@
     return { entries, warnings, skipped, notes };
   }
 
+  // ---- 임시저장: 반 하나의 작업 상태를 파일로 저장하고, 다시 넣으면 그대로 복원한다 ----
+  const SAVE_APP = '생기부취합기';
+  const SAVE_VERSION = 1;
+  const seenIn = (x, cls) => x.ck === '' || x.ck === cls; // 그 반 화면에 보이는 항목(학급 정보가 없는 항목은 모든 반에 보임)
+
+  /** 지금 상태에서 cls 반의 작업 내용을 저장용 객체로 만든다(JSON으로 바로 저장 가능) */
+  function makeSave(state, cls, savedAt) {
+    const entries = state.entries.filter((e) => seenIn(e, cls));
+    const ignored = state.ignored.filter((g) => seenIn(g, cls));
+    const ids = new Set([...entries, ...ignored].map((x) => x.srcId).filter((v) => v != null));
+    const names = {};
+    for (const k of Object.keys(state.nameChoice || {})) if (k.startsWith(cls + '|')) names[k] = state.nameChoice[k];
+    return JSON.parse(JSON.stringify({
+      app: SAVE_APP, version: SAVE_VERSION, savedAt: savedAt || '', cls,
+      limits: state.limits,
+      nameChoice: names,
+      sources: state.sources.filter((s) => ids.has(s.id)).map((s) => ({ id: s.id, fileName: s.fileName, label: s.label, assign: s.assign || {} })),
+      entries, ignored,
+      fileIssues: state.fileIssues.filter((i) => i.srcId != null && ids.has(i.srcId)),
+    }));
+  }
+
+  /** 저장 파일 내용을 상태에 되살린다. 같은 반의 기존 내용은 저장한 내용으로 바뀐다. 반환: { cls, entries, ignored } */
+  function applySave(state, data) {
+    if (!data || data.app !== SAVE_APP) throw new Error('임시저장 파일이 아닙니다');
+    if (data.version !== SAVE_VERSION || !Array.isArray(data.entries)) throw new Error('이 앱에서 읽을 수 없는 저장 형식입니다');
+    const cls = data.cls || '';
+    state.entries = state.entries.filter((e) => !seenIn(e, cls));
+    state.ignored = state.ignored.filter((g) => !seenIn(g, cls));
+    const map = new Map();
+    for (const s of data.sources || []) {
+      let ex = state.sources.find((x) => x.fileName === s.fileName);
+      if (!ex) { ex = { id: ++state.seq, fileName: s.fileName, label: s.label, assign: { ...(s.assign || {}) } }; state.sources.push(ex); }
+      else { ex.label = s.label; ex.assign = { ...(ex.assign || {}), ...(s.assign || {}) }; }
+      map.set(s.id, ex.id);
+    }
+    const remap = (x) => ({ ...x, id: ++state.seq, srcId: x.srcId == null ? null : (map.has(x.srcId) ? map.get(x.srcId) : null) });
+    for (const e of data.entries) state.entries.push(remap(e));
+    for (const g of data.ignored || []) state.ignored.push(remap(g));
+    Object.assign(state.nameChoice, data.nameChoice || {});
+    for (const k of Object.keys(data.limits || {})) if (k in state.limits && Number(data.limits[k]) > 0) state.limits[k] = Number(data.limits[k]);
+    for (const i of data.fileIssues || []) {
+      const mapped = map.get(i.srcId);
+      if (mapped != null && !state.fileIssues.some((x) => x.srcId === mapped && x.msg === i.msg)) state.fileIssues.push({ ...i, srcId: mapped });
+    }
+    state.cls = cls;
+    return { cls, entries: data.entries.length, ignored: (data.ignored || []).length };
+  }
+
   /** 학급 키: 학년·반이 모두 비어 있으면 '' */
   function classKey(e) {
     return e.grade || e.cls ? `${e.grade || '?'}-${e.cls || '?'}` : '';
@@ -367,5 +416,5 @@
     return { bytes, warnings };
   }
 
-  return { AREAS, normalizeArea, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, rowsByNumber, setCell };
+  return { AREAS, normalizeArea, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, rowsByNumber, setCell, makeSave, applySave };
 });

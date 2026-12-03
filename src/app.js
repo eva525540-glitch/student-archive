@@ -2,7 +2,7 @@
  * 원칙: 읽어 들인 내용은 어떤 경우에도 조용히 사라지지 않는다. 무시·제외·내보내지 못하는 내용은 모두 화면에 남긴다. */
 (function () {
   'use strict';
-  const { AREAS, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers } = Core;
+  const { AREAS, neisBytes, suspectChars, markSegments, parseActivityWorkbook, classKey, joinTexts, exportWorkbook, templateNumbers, makeSave, applySave } = Core;
   const OVERVIEW = '학생별';
   const DEFAULT_ROSTER = Array.from({ length: 25 }, (_, i) => i + 1);
 
@@ -13,6 +13,7 @@
     fileIssues: [],   // {level:'err'|'warn', file, srcId, msg}
     exportNotes: [],
     nameChoice: {},   // '학급|번호' → 사용자가 확정한 이름
+    savedSig: {},     // 반별로 마지막 저장(또는 불러온 직후)의 내용 서명 — 저장하지 않은 변경이 있는지 알아내는 데 쓴다
     nameOpen: {},     // 확정한 뒤 '다시 선택'으로 선택창을 다시 연 학생
     roster: Object.fromEntries(AREAS.map((a) => [a.key, DEFAULT_ROSTER])),
     tab: OVERVIEW,
@@ -189,10 +190,15 @@
   const tick = () => new Promise((r) => setTimeout(r, 0)); // 화면이 얼지 않도록 한 파일마다 숨 돌리기
   let queue = Promise.resolve();
   /** 여러 번 연달아 놓아도 순서대로 모두 처리한다 */
+  const isSaveFile = (f) => /\.json$/i.test(f.name);
   function addFiles(files) {
     files = [...files].filter(Boolean);
     if (!files.length) return queue;
-    queue = queue.then(() => loadFiles(files)).catch((e) => toast('파일을 읽는 중 문제가 생겼습니다: ' + e.message, true));
+    const saves = files.filter(isSaveFile), sheets = files.filter((f) => !isSaveFile(f));
+    queue = queue.then(async () => {
+      for (const f of saves) await loadSaveFile(f); // 임시저장 파일을 먼저 되살린 뒤, 함께 놓은 엑셀을 불러온다
+      if (sheets.length) await loadFiles(sheets);
+    }).catch((e) => toast('파일을 읽는 중 문제가 생겼습니다: ' + e.message, true));
     return queue;
   }
 
@@ -211,6 +217,7 @@
   const assignedRows = (src) => [...state.ignored.filter((g) => g.srcId === src.id && g.userChoice), ...state.entries.filter((e) => e.srcId === src.id && e.fromAssign)];
 
   async function loadFiles(files) {
+    const dirtyBefore = isDirty();
     state.exportNotes = [];
     toast(`파일 ${files.length}개 불러오는 중…`, false, true);
     // 1) 모든 파일을 한꺼번에 메모리로 가져온 뒤, 하나씩 해석한다
@@ -276,6 +283,7 @@
     if (!cs.includes(state.cls)) state.cls = cs[0] || '';
     if (state.filesOpen == null) state.filesOpen = state.sources.length <= 5;
     render();
+    if (!dirtyBefore) rebase(); // 방금 불러온 상태가 기준. 이후 고친 것만 '저장하지 않은 변경'으로 본다
     const bad = state.fileIssues.filter((i) => i.level === 'err').length;
     toast(`파일 ${done}/${files.length}개를 읽었습니다 · 활동 ${state.entries.length}건` + (bad ? ` · 확인 필요 ${bad}건` : ''), bad > 0);
   }
@@ -338,6 +346,47 @@
       document.body.append(ov);
       sync();
     });
+  }
+
+  // ---------- 임시저장 / 불러오기 ----------
+  const allCks = () => [...new Set([...state.entries, ...state.ignored].map((x) => x.ck))];
+  const sigOf = (ck) => JSON.stringify(makeSave(state, ck, ''));
+  const rebase = () => { for (const ck of allCks()) state.savedSig[ck] = sigOf(ck); };
+  /** 저장하거나 불러온 뒤로 고친 내용이 있는가 */
+  function isDirty() {
+    return allCks().some((ck) => state.savedSig[ck] !== sigOf(ck));
+  }
+  const classLabel = (ck) => (ck ? ck.replace('-', '학년 ') + '반' : '전체');
+  const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`; };
+
+  function saveWork() {
+    const ck = state.cls;
+    const data = makeSave(state, ck, new Date().toISOString());
+    const name = `임시저장_${ck ? ck.replace('-', '학년') + '반' : '전체'}_${stamp()}.json`;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    state.savedSig[ck] = sigOf(ck);
+    toast(`${classLabel(ck)} 임시저장 파일을 받았어요 (활동 ${data.entries.length}건). 학생 이름과 내용이 들어 있으니 보관에 주의하세요.`);
+  }
+
+  /** 임시저장 파일을 놓으면 그 반의 작업이 저장했던 모습 그대로 돌아온다 */
+  async function loadSaveFile(f) {
+    let data;
+    try { data = JSON.parse(await f.text()); } catch (e) { toast(`'${f.name}'은(는) 임시저장 파일이 아니라서 읽지 못했어요`, true); return; }
+    if (!data || data.app !== '생기부취합기') { toast(`'${f.name}'은(는) 이 앱의 임시저장 파일이 아니에요`, true); return; }
+    const ck = data.cls || '';
+    const exists = [...state.entries, ...state.ignored].some((x) => x.ck === ck);
+    if (exists && !confirm(`이미 불러온 ${classLabel(ck)} 내용이 있어요.\n저장해 둔 내용으로 바꿀까요?\n(지금 고친 내용은 사라집니다)`)) return;
+    try {
+      const r = applySave(state, data);
+      state.tab = OVERVIEW; state.exportNotes = [];
+      if (state.filesOpen == null) state.filesOpen = state.sources.length <= 5;
+      render();
+      state.savedSig[r.cls] = sigOf(r.cls);
+      const when = data.savedAt ? new Date(data.savedAt).toLocaleString('ko-KR') : '';
+      toast(`${classLabel(r.cls)} 임시저장을 불러왔어요 · 활동 ${r.entries}건${when ? ' · 저장 ' + when : ''}`);
+    } catch (e) { toast(`임시저장 파일을 읽지 못했어요: ${e.message}`, true); }
   }
 
   function removeSource(id, silent) {
@@ -608,6 +657,7 @@
   // ---------- 내보내기 ----------
   function renderFooter() {
     const btn = $('export');
+    $('saveBtn').disabled = !state.entries.length && !state.ignored.length;
     if (!state.sources.length) { $('msg').textContent = '아직 불러온 파일이 없습니다.'; btn.disabled = true; return; }
     const a = analyze();
     const sorted = state.entries.filter((e) => inClass(e) && e.on && e.text.trim()).length;
@@ -697,6 +747,9 @@
   $('drop').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('file').click(); } });
   $('file').addEventListener('change', (ev) => { addFiles([...ev.target.files]); ev.target.value = ''; });
   $('export').addEventListener('click', doExport);
+  $('saveBtn').addEventListener('click', saveWork);
+  // 저장하지 않고 닫으려 하면 한 번 더 묻는다
+  window.addEventListener('beforeunload', (ev) => { if (isDirty()) { ev.preventDefault(); ev.returnValue = ''; } });
   $('tplBtn').addEventListener('click', () => $('tplFile').click());
   $('tplFile').addEventListener('change', async (ev) => {
     const f = ev.target.files[0]; ev.target.value = '';
@@ -715,5 +768,5 @@
   document.querySelectorAll('.step').forEach((el) => el.prepend(stepBadge(el.dataset.n)));
   render();
   refreshRoster();
-  window.__state = state; window.__A = () => A; // 점검용
+  window.__state = state; window.__A = () => A; window.__isDirty = isDirty; // 점검용
 })();
