@@ -210,7 +210,7 @@
   .sum button { margin-top:8px; font-size:12px; padding:2px 12px; }
 
   /* 맨 위로 */
-  #toTop { position:fixed; right:24px; bottom:88px; z-index:40; display:none; border-radius:99px; padding:11px 20px; font-family:var(--round); font-weight:700; font-size:15px; background:#fff; border:1.5px solid var(--slate); color:var(--ink);
+  #toTop { position:fixed; right:24px; bottom:88px; z-index:40; display:none; width:52px; height:52px; padding:0; border-radius:50%; font-size:26px; line-height:1; font-weight:700; background:#fff; border:1.5px solid var(--slate); color:var(--ink);
            box-shadow:0 1px 0 var(--block),0 2px 0 var(--block),0 3px 0 var(--block),0 4px 0 var(--block),0 10px 16px rgba(112,128,144,.28); }
   #toTop.show { display:block; }
   #toTop:hover { background:#f3f5f7; }
@@ -265,7 +265,7 @@
     <div id="list"></div>
   </div>
 </main>
-<button type="button" id="toTop" aria-label="맨 위로 이동">↑ 맨 위로</button>
+<button type="button" id="toTop" aria-label="맨 위로 이동" title="맨 위로">↑</button>
 <footer>
   <span class="msg" id="msg">아직 불러온 파일이 없습니다.</span>
   <button id="tplBtn" title="학교에서 쓰는 다른 양식으로 바꾸고 싶을 때">양식 바꾸기</button>
