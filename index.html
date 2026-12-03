@@ -209,6 +209,29 @@
   .sum .badges { margin-top:6px; }
   .sum button { margin-top:8px; font-size:12px; padding:2px 12px; }
 
+  /* 맨 위로 */
+  #toTop { position:fixed; right:24px; bottom:88px; z-index:40; display:none; border-radius:99px; padding:11px 20px; font-family:var(--round); font-weight:700; font-size:15px; background:#fff; border:1.5px solid var(--slate); color:var(--ink);
+           box-shadow:0 1px 0 var(--block),0 2px 0 var(--block),0 3px 0 var(--block),0 4px 0 var(--block),0 10px 16px rgba(112,128,144,.28); }
+  #toTop.show { display:block; }
+  #toTop:hover { background:#f3f5f7; }
+  /* 고치러 가는 문제 글씨(누를 수 있음) */
+  button.badge { font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+  button.badge.link { padding:3px 12px; }
+  button.badge.link:hover { filter:brightness(.92); text-decoration:underline; }
+  .pulse { animation:pulse .9s ease-out 2; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(198,40,40,.65); } 100% { box-shadow:0 0 0 16px rgba(198,40,40,0); } }
+  /* 이름이 다를 때 어느 이름으로 넣을지 고르는 상자 */
+  .namefix { margin:8px 0 4px; padding:12px 14px; border:1.5px solid var(--bad-line); background:#fff; border-radius:16px; }
+  .namefix.done { border-color:var(--line); background:#f8fafb; }
+  .nf-title { font-family:var(--round); font-weight:700; font-size:14px; color:var(--bad); margin-bottom:8px; }
+  .namefix.done .nf-title { color:var(--ok-ink); }
+  .nf-opts { display:flex; flex-wrap:wrap; gap:8px; }
+  .nf-opt { border-radius:99px; padding:8px 18px; font-size:15px; background:#fff; border:1.5px solid var(--slate); display:flex; gap:8px; align-items:baseline; cursor:pointer; }
+  .nf-opt small { color:var(--sub); font-size:12px; }
+  .nf-opt:hover { background:#f3f5f7; }
+  .nf-opt.on { background:linear-gradient(180deg,#f3f1d2,var(--yel)); border-color:#d8d49c; }
+  .nf-custom { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+  .nf-in { font:inherit; font-size:14px; padding:7px 14px; border:1.5px solid var(--line); border-radius:99px; width:190px; background:#fff; color:var(--ink); }
   footer { position:fixed; left:0; right:0; bottom:0; background:rgba(255,255,255,.94); backdrop-filter:blur(4px); border-top:1.5px solid var(--line); padding:12px 28px; display:flex; gap:14px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
   footer .msg { margin-right:auto; color:var(--sub); font-size:13px; }
   @media (max-width:820px){ .stu { grid-template-columns:1fr; } .who,.sum{ border:0; } .orow { grid-template-columns:1fr 1fr; } .frow { grid-template-columns:1fr 50px 50px 110px 110px 32px; } .frow .fn,.frow.head .fn{display:none;} }
@@ -242,6 +265,7 @@
     <div id="list"></div>
   </div>
 </main>
+<button type="button" id="toTop" aria-label="맨 위로 이동">↑ 맨 위로</button>
 <footer>
   <span class="msg" id="msg">아직 불러온 파일이 없습니다.</span>
   <button id="tplBtn" title="학교에서 쓰는 다른 양식으로 바꾸고 싶을 때">양식 바꾸기</button>

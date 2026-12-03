@@ -12,6 +12,7 @@
     ignored: [],      // 내보내지 않는 행 {id, srcId, kind:'area'|'noNum', sheet, row, num, name, ck, areaRaw, text}
     fileIssues: [],   // {level:'err'|'warn', file, srcId, msg}
     exportNotes: [],
+    nameChoice: {},   // '학급|번호' → 사용자가 확정한 이름
     roster: Object.fromEntries(AREAS.map((a) => [a.key, DEFAULT_ROSTER])),
     tab: OVERVIEW,
     onlyIssues: false,
@@ -99,9 +100,23 @@
     state.ignored.filter((g) => inClass(g) && g.num != null).forEach((g) => set.add(g.num));
     return [...set].sort((a, b) => a - b);
   }
+  const nameKey = (num) => `${state.cls}|${num}`;
+  /** 같은 번호에 적힌 이름 후보와, 각 이름이 어느 파일에 몇 번 나오는지(많이 나온 순) */
+  function nameCands(num) {
+    const m = new Map();
+    for (const e of [...state.entries, ...state.ignored]) {
+      if (!inClass(e) || e.num !== num || !e.name) continue;
+      const c = m.get(e.name) || { name: e.name, files: new Set(), n: 0 };
+      c.n++; c.files.add(srcLabel(e.srcId)); m.set(e.name, c);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  }
+  /** 내보낼 이름: 사용자가 확정했으면 그 이름, 아니면 가장 많이 나온 이름 */
   function nameOf(num) {
-    const e = state.entries.find((x) => inClass(x) && x.num === num && x.name) || state.ignored.find((x) => inClass(x) && x.num === num && x.name);
-    return e ? e.name : '';
+    const chosen = state.nameChoice[nameKey(num)];
+    if (chosen) return chosen;
+    const c = nameCands(num);
+    return c.length ? c[0].name : '';
   }
 
   // ---------- 점검: 학생별 문제 목록 ----------
@@ -130,8 +145,10 @@
         const dups = [...seen.values()].filter((c) => c > 1).length;
         if (dups) add('warn', 'dup', `같은 내용이 중복되어 있음`);
       }
-      const names = [...new Set([...state.entries, ...state.ignored].filter((e) => inClass(e) && e.num === n && e.name).map((e) => e.name))];
-      if (names.length > 1) info[n].issues.push({ level: 'err', kind: 'name', area: null, msg: `같은 번호에 이름이 다름: ${names.join(', ')}` });
+      const cands = nameCands(n);
+      info[n].cands = cands;
+      // 이름이 서로 다르면 사용자가 어느 이름으로 넣을지 확정할 때까지 오류로 남긴다
+      if (cands.length > 1 && !state.nameChoice[nameKey(n)]) info[n].issues.push({ level: 'err', kind: 'name', area: null, msg: `같은 번호에 이름이 다름: ${cands.map((c) => c.name).join(', ')} → 어느 이름으로 넣을지 골라 주세요` });
     }
 
     // 내보내지 않는 행
@@ -436,10 +453,33 @@
   }
 
   // 학생별 점검표: 모든 학생을 한눈에, 문제는 빠짐없이
-  function goto(area, num) {
+  /** 고치는 탭(자율/진로)으로 가서 그 학생, 문제가 있는 카드로 이동하고 잠깐 깜빡여 알려 준다 */
+  function goto(area, num, kind) {
     state.tab = area; render();
-    const el = document.getElementById('stu-' + num);
-    if (el) el.scrollIntoView({ block: 'center' });
+    const row = document.getElementById('stu-' + num);
+    if (!row) return;
+    const bad = kind === 'sus' ? row.querySelector('mark.sus') : null;
+    const target = (bad && bad.closest('.card')) || row;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.remove('pulse'); void target.offsetWidth; target.classList.add('pulse');
+    setTimeout(() => target.classList.remove('pulse'), 2000);
+  }
+
+  /** 이름이 다를 때 어느 이름으로 넣을지 고르는 상자 (후보는 어느 파일에 적혀 있었는지와 함께 보여 준다) */
+  function nameFixer(num) {
+    const cands = nameCands(num);
+    const key = nameKey(num);
+    const chosen = state.nameChoice[key] || '';
+    if (cands.length < 2 && !chosen) return null;
+    const pick = (name) => { state.nameChoice[key] = name; render(); };
+    const input = h('input', { class: 'nf-in', placeholder: '다른 이름을 직접 입력', 'aria-label': '직접 입력할 이름', onkeydown: (ev) => { if (ev.key === 'Enter' && input.value.trim()) pick(input.value.trim()); } });
+    return h('div', { class: 'namefix' + (chosen ? ' done' : '') },
+      h('div', { class: 'nf-title' }, chosen ? `✓ 이름 확정: ${chosen}` : '이름이 서로 달라요. 어느 이름으로 넣을까요?'),
+      h('div', { class: 'nf-opts' }, cands.map((c) =>
+        h('button', { type: 'button', class: 'nf-opt' + (chosen === c.name ? ' on' : ''), onclick: () => pick(c.name), title: `${c.n}건` },
+          h('b', {}, c.name), h('small', {}, [...c.files].join(', '))))),
+      h('div', { class: 'nf-custom' }, input, h('button', { type: 'button', class: 'pillbtn', onclick: () => { if (input.value.trim()) pick(input.value.trim()); } }, '이 이름으로'),
+        chosen ? h('button', { type: 'button', class: 'pillbtn', onclick: () => { delete state.nameChoice[key]; render(); } }, '다시 고르기') : null));
   }
 
   function overview() {
@@ -457,10 +497,14 @@
       const issueEls = s.issues.length
         ? s.issues.map((i) => i.details
           ? h('details', {}, h('summary', {}, h('span', { class: 'badge ' + i.level }, i.msg)), i.details.map((d) => h('div', {}, d)))
-          : h('span', { class: 'badge ' + i.level }, i.msg))
+          : i.area
+            // 어느 영역의 문제인지 알면, 눌러서 바로 고치는 탭의 그 카드로 이동
+            ? h('button', { type: 'button', class: 'badge link ' + i.level, title: `눌러서 ${i.area} 탭에서 고치기`, onclick: () => goto(i.area, n, i.kind) }, `${i.msg} ›`)
+            : h('span', { class: 'badge ' + i.level }, i.msg))
         : [h('span', { class: 'badge ok' }, '이상 없음')];
+      issueEls.push(nameFixer(n));
       rows.push(h('div', { class: 'orow' + (s.err ? ' has-err' : '') },
-        h('div', { class: 'who' }, h('b', {}, `${n}번`), h('span', { class: s.issues.some((i) => i.kind === 'name') ? 'bad' : '' }, s.name || '이름 없음')), ...cells, h('div', {}, issueEls)));
+        h('div', { class: 'who' }, h('b', {}, `${n}번`), h('span', { class: s.issues.some((i) => i.kind === 'name') ? 'bad' : '' }, s.name || '이름 없음')), ...cells, h('div', {}, issueEls.filter(Boolean))));
     }
     if (!shown) rows.push(h('div', { class: 'orow' }, h('span', { class: 'badge ok' }, '점검이 필요한 학생이 없습니다.')));
     return h('div', { class: 'ov block' }, rows);
@@ -473,6 +517,7 @@
     const sum = h('div', { class: 'sum' });
     const paints = []; // 이 학생 카드들의 빨간 표시를 함께 다시 그린다(앞 글이 바뀌면 뒤 글의 초과 구간도 달라짐)
     const conflict = A.info[num].issues.some((i) => i.kind === 'name');
+    const chosenName = state.nameChoice[nameKey(num)] || '';
     const refresh = () => {
       paints.forEach((fn) => fn());
       const text = textOf(list); const bytes = neisBytes(text); const rest = limit - bytes;
@@ -490,8 +535,9 @@
     // 이 학생·영역의 구조적 문제(바이트·특수문자는 오른쪽에서 실시간 표시)
     const issues = A.info[num].issues.filter((i) => (i.area === area || i.area == null) && i.kind !== 'over' && i.kind !== 'sus');
     const acts = h('div', { class: 'acts' },
-      list.length ? list.map((e) => card(e, refresh, { list, limit, conflict, paints })) : h('div', { class: 'empty' }, '활동 없음'),
+      list.length ? list.map((e) => card(e, refresh, { list, limit, conflict, chosenName, paints })) : h('div', { class: 'empty' }, '활동 없음'),
       issues.length ? h('div', {}, issues.map((i) => h('span', { class: 'badge ' + i.level, title: (i.details || []).join('\n') }, i.msg))) : null,
+      nameFixer(num),
       h('button', { class: 'add', onclick: () => { state.entries.push({ id: ++state.seq, srcId: null, num, name: '', ck: state.cls, area, text: '', on: true, sheet: '', row: 0 }); render(); } }, '+ 직접 입력'));
 
     const row = h('div', { class: 'stu block', id: 'stu-' + num },
@@ -507,7 +553,10 @@
     ta.value = e.text;
     const back = h('div', { class: 'ta-back', 'aria-hidden': 'true' });
     const by = h('span', { class: 'by' });
-    const nameTag = e.name && ctx.conflict ? h('span', { class: 'tag bad', title: '이 파일에 적힌 이름이 같은 번호의 다른 파일과 다릅니다' }, `이름 다름: ${e.name}`) : null;
+    const nameTag = !e.name ? null
+      : ctx.conflict ? h('span', { class: 'tag bad', title: '이 파일에 적힌 이름이 같은 번호의 다른 파일과 다릅니다' }, `이름 다름: ${e.name}`)
+      : ctx.chosenName && e.name !== ctx.chosenName ? h('span', { class: 'tag', title: `내보낼 이름은 '${ctx.chosenName}'로 확정했습니다` }, `파일 속 이름: ${e.name}`)
+      : null;
     const autosize = () => { ta.style.height = 'auto'; ta.style.height = Math.max(60, ta.scrollHeight + 3) + 'px'; };
     // 문제 글자를 빨간색으로: 깨질 수 있는 문자(진한 빨강 밑줄), 기준 바이트를 넘는 구간(더 진한 빨강)
     const paint = () => {
@@ -515,7 +564,7 @@
       const segs = e.on ? markSegments(e.text, 0, 0) : [{ t: e.text, sus: false, over: false }];
       back.innerHTML = segs.map((g) => (g.sus ? `<mark class="sus">${esc(g.t)}</mark>` : esc(g.t))).join('') + '​';
       const bad = segs.some((g) => g.sus);
-      el.classList.toggle('flag', bad || !!nameTag);
+      el.classList.toggle('flag', bad || !!(nameTag && ctx.conflict));
     };
     ta.addEventListener('input', () => { e.text = ta.value; autosize(); refresh(); });
     ctx.paints.push(paint);
@@ -650,6 +699,9 @@
     $('msg').textContent = `내보내기 양식을 '${f.name}'(으)로 바꿨습니다.`;
   });
 
+  const toTop = $('toTop');
+  window.addEventListener('scroll', () => toTop.classList.toggle('show', window.scrollY > 300), { passive: true });
+  toTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   buildScene();
   buildForms();
   $('dropIcon').replaceChildren(cube('blue', 58));
